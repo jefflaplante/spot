@@ -170,6 +170,13 @@ func checkNode(t *testing.T, where string, n map[string]any, ids map[string]bool
 	}
 }
 
+func decode(t *testing.T, doc string, v any) {
+	t.Helper()
+	if err := json.Unmarshal([]byte(doc), v); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func setNow(t *testing.T, now time.Time) {
 	t.Helper()
 	old := pluginNow
@@ -448,30 +455,91 @@ func TestTheTimerKeepsTheTilesAndSaysWhenToComeBack(t *testing.T) {
 
 func TestDailyAndFreshAreRebuiltInTheMorning(t *testing.T) {
 	newWorld(t)
-	setNow(t, at(5, 30))
-	mustOK(t, call(t, "tick", "timer", false, nil))
-	if loadBuilt(ctxT(t), dailyKey) != nil {
-		t.Fatal("built before six")
-	}
-	setNow(t, at(6, 1))
+	// Lists that were never built are built by the first round of the
+	// timer, whatever the hour: a new install does not wait for morning.
+	setNow(t, at(1, 30))
 	res := mustOK(t, call(t, "tick", "timer", false, nil))
 	if loadBuilt(ctxT(t), dailyKey) == nil {
-		t.Fatal("Daily was not built")
+		t.Fatal("the first round did not build the lists")
 	}
+	eq(t, "the day is on record", loadBuiltMark(ctxT(t)).Day, at(1, 30).Format("2006-01-02"))
 	if !hasString(res.Changed, "foryou") {
 		t.Fatalf("changed: %v", res.Changed)
 	}
 	if !strings.Contains(view(t, "foryou", nil), "play-daily") {
 		t.Fatal("no Daily card")
 	}
-	built := loadBuilt(ctxT(t), dailyKey).BuiltAt
+	first := loadBuilt(ctxT(t), dailyKey).BuiltAt
+
+	// From then on: once a day, after six.
+	setNow(t, at(5, 30))
+	mustOK(t, call(t, "tick", "timer", false, nil))
 	setNow(t, at(9, 0))
 	mustOK(t, call(t, "tick", "timer", false, nil))
-	if !loadBuilt(ctxT(t), dailyKey).BuiltAt.Equal(built) {
+	if !loadBuilt(ctxT(t), dailyKey).BuiltAt.Equal(first) {
 		t.Fatal("built twice in a day")
+	}
+	next := at(5, 30).AddDate(0, 0, 1)
+	setNow(t, next)
+	mustOK(t, call(t, "tick", "timer", false, nil))
+	if !loadBuilt(ctxT(t), dailyKey).BuiltAt.Equal(first) {
+		t.Fatal("rebuilt before six the next day")
+	}
+	next = at(6, 1).AddDate(0, 0, 1)
+	setNow(t, next)
+	mustOK(t, call(t, "tick", "timer", false, nil))
+	if !loadBuilt(ctxT(t), dailyKey).BuiltAt.Equal(next) {
+		t.Fatal("not rebuilt after six the next day")
 	}
 	// A tap plays it.
 	mustOK(t, call(t, "play", "tap", false, map[string]any{"room": "Study", "what": "daily"}))
+}
+
+func TestAFailedBuildIsSaidOnTheForYouTile(t *testing.T) {
+	w := newWorld(t)
+	setNow(t, at(8, 0))
+	// Spotify cannot be reached with a sign-in: no token.
+	if err := os.Remove(os.Getenv("SPOTIFY_TOKEN_PATH")); err != nil {
+		t.Fatal(err)
+	}
+	resetForTest()
+	res := mustOK(t, call(t, "tick", "timer", false, nil))
+	if loadBuilt(ctxT(t), dailyKey) != nil {
+		t.Fatal("built without Spotify")
+	}
+	tile := view(t, "foryou", nil)
+	if !strings.Contains(tile, "Could not make today's lists: spot is not signed in to Spotify") {
+		t.Fatalf("the tile does not say why: %s", tile)
+	}
+	if !hasString(res.Changed, "foryou") {
+		t.Fatalf("the tile was not redrawn: %v", res.Changed)
+	}
+	if why := ListsFailure(ctxT(t)); len(why) > 150 || strings.Contains(why, "\n") {
+		t.Fatalf("not a short reason: %q", why)
+	}
+
+	// Not tried again at once; after half an hour it is, and a build
+	// that works clears the note.
+	token := os.Getenv("SPOTIFY_TOKEN_PATH")
+	if err := os.WriteFile(token, []byte(`{"access_token":"fake-access","token_type":"Bearer","refresh_token":"fake-refresh","expiry":"2099-01-01T00:00:00Z"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	resetForTest()
+	setNow(t, at(8, 10))
+	mustOK(t, call(t, "tick", "timer", false, nil))
+	if loadBuilt(ctxT(t), dailyKey) != nil {
+		t.Fatal("tried again within half an hour")
+	}
+	setNow(t, at(8, 31))
+	mustOK(t, call(t, "tick", "timer", false, nil))
+	if loadBuilt(ctxT(t), dailyKey) == nil {
+		t.Fatal("not built once Spotify was back")
+	}
+	if tile := view(t, "foryou", nil); strings.Contains(tile, "Could not make") || !strings.Contains(tile, "play-daily") {
+		t.Fatalf("the note stayed after a build that worked: %s", tile)
+	}
+	eq(t, "failure cleared", ListsFailure(ctxT(t)), "")
+	_ = w
 }
 
 func TestTilesAndSheetsDrawWhatPlays(t *testing.T) {

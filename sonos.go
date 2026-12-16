@@ -548,6 +548,10 @@ func NowPlaying(ctx context.Context, room string) (*Playback, error) {
 	// enrichment (when Sonos's DIDL is empty for SMAPI items) and the
 	// queue-advance detection below.
 	trackID := extractSpotifyTrackID(p.URI)
+	if trackID == "" {
+		// Started in the Sonos or Spotify app: found by its names.
+		trackID = matchTrack(ctx, p.Title, p.Artist, p.Album)
+	}
 
 	// Best-effort: look up artist/title/album. Prefer the local cache
 	// (free) and fall back to the Spotify Web API on miss.
@@ -592,7 +596,10 @@ func writeObserveEvent(ctx context.Context, p *Playback, source string) {
 	if p == nil || p.State != "PLAYING" {
 		return
 	}
-	id := extractSpotifyTrackID(p.URI)
+	id := p.TrackID
+	if id == "" {
+		id = extractSpotifyTrackID(p.URI)
+	}
 	if id == "" {
 		return
 	}

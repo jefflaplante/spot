@@ -27,7 +27,7 @@ import (
 const PluginProtocol = 1
 
 // pluginVersion is reported in the manifest.
-const pluginVersion = "0.5.0"
+const pluginVersion = "0.6.0"
 
 // pluginNow is the clock, replaced in tests.
 var pluginNow = time.Now

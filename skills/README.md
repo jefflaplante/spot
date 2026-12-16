@@ -45,9 +45,9 @@ cp skills/spot/SKILL.md ~/.claude/skills/spot/
 The skill assumes:
 
 - `spot` is installed on `PATH` (`make install` from the repo root puts
-  it in `$(go env GOBIN)`, typically `~/go/bin`).
-- `spot auth` has been run once interactively, so a `.spotify-cache`
-  refresh token exists.
+  it in `~/.local/bin`).
+- `spot auth` has been run once, so the token exists
+  (`~/.config/spot/token.json`; `spot auth status` checks it).
 - `SPOTIFY_ID` and `SPOTIFY_SECRET` are set in the environment Claude
   Code runs in (e.g. exported from your shell rc, or via the `env` block
   of a launcher).

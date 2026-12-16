@@ -96,11 +96,20 @@ func tracksByID(ctx context.Context, ids []string) map[string]*trackInfo {
 
 // enrichHousehold fills in title, artist, album, cover and length of what
 // each group plays, and records a track the speakers moved on to by
-// themselves.
+// themselves. A track the speakers name without a Spotify id (one started
+// in the Sonos or Spotify app) is looked up by its names first, so that it
+// is liked, added and remembered like any other.
 func enrichHousehold(ctx context.Context, h *Household) {
 	var ids []string
-	for _, g := range h.Groups {
-		if g.Track != nil && g.Track.ID != "" {
+	for i := range h.Groups {
+		g := &h.Groups[i]
+		if g.Track == nil {
+			continue
+		}
+		if g.Track.ID == "" {
+			g.Track.ID = matchTrack(ctx, g.Track.Title, g.Track.Artist, g.Track.Album)
+		}
+		if g.Track.ID != "" {
 			ids = append(ids, g.Track.ID)
 		}
 	}
@@ -126,7 +135,10 @@ func enrichHousehold(ctx context.Context, h *Household) {
 		if t.Album != "" {
 			g.Track.Album = t.Album
 		}
-		g.Track.ImageURL = t.ImageURL
+		if t.ImageURL != "" {
+			// Spotify's cover; without one the speaker's stays.
+			g.Track.ImageURL = t.ImageURL
+		}
 		if g.Track.DurationMS == 0 {
 			g.Track.DurationMS = t.DurationMS
 		}

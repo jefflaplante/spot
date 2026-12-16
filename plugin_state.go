@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	sp "github.com/zmb3/spotify/v2"
@@ -30,7 +31,13 @@ type PluginState struct {
 	Focus       string     `json:"focus,omitempty"`
 	FocusDevice string     `json:"focus_device,omitempty"`
 	Queue       *QueueView `json:"queue,omitempty"`
-	Liked       bool       `json:"liked,omitempty"`
+	// ConnectQueue is Spotify's own queue, when the focused group plays
+	// through Spotify Connect (picked in the Spotify app) and so does not
+	// use the speaker's queue. It can be shown but not changed from here.
+	// ConnectQueueDevice is the Connect device's name as Spotify lists it.
+	ConnectQueue       []TrackView `json:"connect_queue,omitempty"`
+	ConnectQueueDevice string      `json:"connect_queue_device,omitempty"`
+	Liked              bool        `json:"liked,omitempty"`
 	// Playlists are the owner's playlists by name, for the "add to
 	// playlist" button.
 	Playlists   []string  `json:"playlists,omitempty"`
@@ -61,20 +68,27 @@ type builtList struct {
 	BuiltAt time.Time   `json:"built_at"`
 }
 
-// pickFocus chooses what the Now playing tile shows: a playing group, else
-// a playing Connect device, else a paused group that holds a track.
+// pickFocus chooses what the Now playing tile shows: a group playing a
+// track, else a playing Connect device, else a group playing another
+// source (the television, a station), else a paused group that holds a
+// track.
 func pickFocus(h *Household) (*Group, *ConnectDevice) {
 	if h == nil {
 		return nil, nil
 	}
 	for i := range h.Groups {
-		if h.Groups[i].State == "playing" {
+		if h.Groups[i].State == "playing" && h.Groups[i].Track != nil {
 			return &h.Groups[i], nil
 		}
 	}
 	for i := range h.Connect {
 		if h.Connect[i].Playing {
 			return nil, &h.Connect[i]
+		}
+	}
+	for i := range h.Groups {
+		if h.Groups[i].State == "playing" && h.Groups[i].Source != "" {
+			return &h.Groups[i], nil
 		}
 	}
 	for i := range h.Groups {
@@ -137,10 +151,15 @@ func refreshState(ctx context.Context) (*PluginState, error) {
 	case g != nil:
 		st.Focus = g.Coordinator
 		track, pos, playing = g.Track, g.PositionMS, g.State == "playing"
-		if g.QueueLen > 0 {
+		if g.QueueLen > 0 && g.Source == "" {
 			if q, err := loadQueueOf(ctx, g); err == nil {
 				st.Queue = q
 			}
+		}
+		if g.Track != nil && (st.Queue == nil || st.Queue.Position == 0) {
+			// The speaker's queue is not what plays. When the Spotify
+			// app is driving this room, Spotify holds the queue.
+			st.ConnectQueue, st.ConnectQueueDevice = connectQueueFor(ctx, g)
 		}
 	case d != nil:
 		st.FocusDevice = d.Name
@@ -193,6 +212,53 @@ func refreshState(ctx context.Context) (*PluginState, error) {
 	return st, nil
 }
 
+// connectQueueMax is how many tracks of Spotify's queue are kept.
+const connectQueueMax = 20
+
+// connectQueueFor returns Spotify's queue when its active device is the
+// group g (the room was picked in the Spotify app), and the device's
+// name. Nothing when another device is active, or none.
+func connectQueueFor(ctx context.Context, g *Group) ([]TrackView, string) {
+	c, err := getClient(ctx)
+	if err != nil {
+		return nil, ""
+	}
+	st, err := c.PlayerState(ctx)
+	if err != nil || st == nil || !st.Device.Active || !deviceIsGroup(st.Device.Name, g) {
+		return nil, ""
+	}
+	q, err := c.GetQueue(ctx)
+	if err != nil || q == nil {
+		return nil, ""
+	}
+	var out []TrackView
+	for i := range q.Items {
+		if q.Items[i].ID == "" || len(out) == connectQueueMax {
+			continue
+		}
+		info := makeTrackInfo(&q.Items[i])
+		_ = CacheTrack(ctx, info, int(q.Items[i].Popularity))
+		out = append(out, *viewOf(info))
+	}
+	return out, st.Device.Name
+}
+
+// deviceIsGroup reports whether a Connect device, by the name Spotify
+// lists it under, is the group: one of its rooms, or the coordinator
+// with the others counted ("Kitchen + 1").
+func deviceIsGroup(device string, g *Group) bool {
+	name := strings.ToLower(strings.TrimSpace(device))
+	if name == "" {
+		return false
+	}
+	for _, r := range g.Rooms {
+		if name == strings.ToLower(r.Name) {
+			return true
+		}
+	}
+	return strings.HasPrefix(name, strings.ToLower(g.Coordinator)+" +")
+}
+
 func isLiked(ctx context.Context, trackID string) bool {
 	c, err := getClient(ctx)
 	if err != nil {
@@ -229,29 +295,57 @@ func sourceFor(ctx context.Context, coordinator, trackID string) *playSource {
 // rebuildHour is the local hour after which the day's lists are rebuilt.
 const rebuildHour = 6
 
+// builtMark is what is remembered about building the day's lists.
+type builtMark struct {
+	// Day is the day (2006-01-02) of the last build that worked, "" when
+	// none ever did.
+	Day     string    `json:"day"`
+	TriedAt time.Time `json:"tried_at"`
+	// Error is why the last build failed, in one short line; "" after a
+	// build that worked.
+	Error string `json:"error,omitempty"`
+}
+
+func loadBuiltMark(ctx context.Context) builtMark {
+	var m builtMark
+	_, _, _ = LoadState(ctx, builtKey, &m)
+	return m
+}
+
+// ListsFailure is why Daily and Fresh could not be made at the last try,
+// "" when the last build worked or none was tried.
+func ListsFailure(ctx context.Context) string { return loadBuiltMark(ctx).Error }
+
 // rebuildDue reports whether Daily and Fresh are due: once a day, at or
 // after six in the morning, and no more often than every half hour when
-// a build failed.
+// a build failed. Lists that were never built are due at once, whatever
+// the hour, so a new install does not show an empty tile until morning.
 func rebuildDue(ctx context.Context, now time.Time) bool {
-	if now.Hour() < rebuildHour {
-		return false
-	}
-	var built struct {
-		Day     string    `json:"day"`
-		TriedAt time.Time `json:"tried_at"`
-	}
-	_, _, _ = LoadState(ctx, builtKey, &built)
-	if built.Day == now.Format("2006-01-02") {
-		return false
+	built := loadBuiltMark(ctx)
+	if built.Day != "" {
+		if now.Hour() < rebuildHour || built.Day == now.Format("2006-01-02") {
+			return false
+		}
 	}
 	return built.TriedAt.IsZero() || now.Sub(built.TriedAt) >= 30*time.Minute
 }
 
-// rebuildLists builds Daily and Fresh and saves them for the For you tile.
+// rebuildLists builds Daily and Fresh and saves them for the For you
+// tile. A failure is remembered for the tile to show until a build works.
 func rebuildLists(ctx context.Context, now time.Time) error {
-	mark := map[string]any{"day": "", "tried_at": now}
+	mark := loadBuiltMark(ctx)
+	mark.TriedAt = now
 	_ = SaveState(ctx, builtKey, mark)
+	if err := buildLists(ctx, now); err != nil {
+		mark.Error = shortReason(err)
+		_ = SaveState(ctx, builtKey, mark)
+		return err
+	}
+	mark.Day, mark.Error = now.Format("2006-01-02"), ""
+	return SaveState(ctx, builtKey, mark)
+}
 
+func buildLists(ctx context.Context, now time.Time) error {
 	daily, err := Daily(ctx, DailyOptions{Length: 30})
 	if err != nil {
 		return fmt.Errorf("daily: %w", err)
@@ -268,11 +362,7 @@ func rebuildLists(ctx context.Context, now time.Time) error {
 	if n := len(albums); n > 0 {
 		fresh.Note = fmt.Sprintf("%d new releases", n)
 	}
-	if err := SaveState(ctx, freshKey, fresh); err != nil {
-		return err
-	}
-	mark["day"] = now.Format("2006-01-02")
-	return SaveState(ctx, builtKey, mark)
+	return SaveState(ctx, freshKey, fresh)
 }
 
 // freshTracks takes tracks of new releases in turn, album by album, up to

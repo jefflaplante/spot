@@ -85,10 +85,14 @@ func trackText(t *TrackView) string {
 	if t == nil {
 		return "nothing"
 	}
-	if t.Artist != "" {
-		return t.Title + " by " + t.Artist
+	title := t.Title
+	if title == "" {
+		title = "a track with no name"
 	}
-	return t.Title
+	if t.Artist != "" {
+		return title + " by " + t.Artist
+	}
+	return title
 }
 
 func infoLines(tracks []*trackInfo) string {
@@ -131,7 +135,9 @@ func toolNow(ctx context.Context, c *pluginCall) (string, any, error) {
 	for i := range h.Groups {
 		g := &h.Groups[i]
 		fmt.Fprintf(&b, "- **%s**: %s", strings.Join(g.RoomNames(), " + "), g.State)
-		if g.Track != nil && g.State != "idle" {
+		if g.Source != "" {
+			fmt.Fprintf(&b, ", on %s (not a track: nothing to like or queue)", g.SourceName)
+		} else if g.Track != nil && g.State != "idle" {
 			fmt.Fprintf(&b, ", %s", trackText(g.Track))
 			if g.Track.DurationMS > 0 {
 				fmt.Fprintf(&b, " (%s of %s)", clockMS(g.PositionMS), clockMS(g.Track.DurationMS))
@@ -1019,8 +1025,14 @@ func (c *pluginCall) currentTrack(ctx context.Context, room string) (string, *Tr
 	if err != nil {
 		return "", nil, err
 	}
-	if g.Track == nil || g.Track.ID == "" {
-		return "", nil, fmt.Errorf("no Spotify track is playing in %s", room)
+	if g.Source != "" {
+		return "", nil, fmt.Errorf("%s is on %s, which is not a track", room, g.SourceName)
+	}
+	if g.Track == nil {
+		return "", nil, fmt.Errorf("nothing is playing in %s", room)
+	}
+	if g.Track.ID == "" {
+		return "", nil, fmt.Errorf("%s is playing in %s, but Spotify has no track by that name", trackText(g.Track), room)
 	}
 	return room, g.Track, nil
 }
@@ -1305,7 +1317,7 @@ func toolTick(ctx context.Context, c *pluginCall) (string, any, error) {
 	if rebuildDue(ctx, now) {
 		if err := rebuildLists(ctx, now); err != nil {
 			// The rooms still get read; the lists are tried again
-			// in half an hour.
+			// in half an hour, and the For you tile says why not.
 			fmt.Fprintln(os.Stderr, "spot: rebuilding Daily and Fresh:", err)
 		} else {
 			logAction(ctx, c.caller.Origin, "tick", "done", "Rebuilt Daily and Fresh")

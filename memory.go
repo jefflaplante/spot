@@ -125,16 +125,17 @@ func pickPlayingZone(ctx context.Context) (string, error) {
 }
 
 // currentTrackInfo returns a *trackInfo for whatever's playing on the zone.
-// It resolves the Sonos URI to a Spotify track ID, then enriches via the
-// Spotify Web API (or the local cache).
+// It resolves the Sonos URI to a Spotify track ID (or, for a track started
+// in another app, finds it by its names), then enriches via the Spotify
+// Web API (or the local cache).
 func currentTrackInfo(ctx context.Context, zone string) (*trackInfo, error) {
 	p, err := NowPlaying(ctx, zone)
 	if err != nil {
 		return nil, err
 	}
-	id := extractSpotifyTrackID(p.URI)
+	id := p.TrackID
 	if id == "" {
-		return nil, fmt.Errorf("zone %q is not playing a Spotify track (uri=%q)", zone, p.URI)
+		return nil, fmt.Errorf("zone %q is not playing a track Spotify knows (uri=%q)", zone, p.URI)
 	}
 	if cached, err := LookupTrack(ctx, id); err == nil && cached != nil {
 		return cached, nil

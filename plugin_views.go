@@ -193,8 +193,20 @@ func viewNow(ctx context.Context, v *viewCall) (string, node) {
 	} else {
 		t, where, playing, volume = d.Track, []string{d.Name}, d.Playing, d.Volume
 	}
+	// A group on the television, a line-in or a station has no track:
+	// its name stands where the title would, and nothing can be liked,
+	// added or skipped.
+	source := ""
+	if g != nil && g.Source != "" {
+		source = g.Source
+		t = &TrackView{Title: g.SourceName}
+	}
 	if t == nil {
 		t = &TrackView{Title: "Unknown track"}
+	}
+	if t.Title == "" {
+		t = &TrackView{ID: t.ID, Title: "A track with no name", Artist: t.Artist, Album: t.Album,
+			ImageURL: t.ImageURL, DurationMS: t.DurationMS}
 	}
 	key, name := target(g, d)
 
@@ -211,7 +223,7 @@ func viewNow(ctx context.Context, v *viewCall) (string, node) {
 		kids = append(kids, text(sub, "tone", "muted"))
 	}
 	kids = append(kids, text(strings.Join(where, " · "), "style", "label", "tone", "accent"))
-	if g != nil {
+	if g != nil && source == "" {
 		if src := sourceFor(ctx, g.Coordinator, t.ID); src != nil && src.Label != "" {
 			line := "From “" + src.Label + "”"
 			if src.Origin == "agent" {
@@ -231,13 +243,20 @@ func viewNow(ctx context.Context, v *viewCall) (string, node) {
 		}
 		transport = append(transport, round("like", label, icon, "like", node{"on": !st.Liked, "room": g.Coordinator}, "on", st.Liked))
 	}
-	transport = append(transport, round("previous", "Previous", "previous", "transport", node{"action": "previous", key: name}))
-	if playing {
+	if source == "" {
+		transport = append(transport, round("previous", "Previous", "previous", "transport", node{"action": "previous", key: name}))
+	}
+	switch {
+	case source == "tv":
+		// The television is not paused from here.
+	case playing:
 		transport = append(transport, round("pause", "Pause", "pause", "transport", node{"action": "pause", key: name}, "on", true))
-	} else {
+	default:
 		transport = append(transport, round("play", "Play", "play", "transport", node{"action": "resume", key: name}, "on", true))
 	}
-	transport = append(transport, round("next", "Next", "next", "transport", node{"action": "next", key: name}))
+	if source == "" {
+		transport = append(transport, round("next", "Next", "next", "transport", node{"action": "next", key: name}))
+	}
 	if t.ID != "" && g != nil && len(st.Playlists) > 0 {
 		var opts []node
 		for i, p := range st.Playlists {
@@ -273,8 +292,11 @@ func viewNow(ctx context.Context, v *viewCall) (string, node) {
 	}
 
 	head := stack("h", 12, cover(t, 112), info)
-	row := stack("h", 12, transport...)
-	row["align"] = "center"
+	var row node
+	if len(transport) > 0 {
+		row = stack("h", 12, transport...)
+		row["align"] = "center"
+	}
 	return "", stack("v", 12, head, playhead(st, t), row, vol)
 }
 
@@ -291,8 +313,16 @@ func viewNowCompact(ctx context.Context, v *viewCall) (string, node) {
 	} else {
 		t, playing = d.Track, d.Playing
 	}
+	source := ""
+	if g != nil && g.Source != "" {
+		source = g.Source
+		t = &TrackView{Title: g.SourceName, Artist: strings.Join(g.RoomNames(), " · ")}
+	}
 	if t == nil {
 		t = &TrackView{Title: "Unknown track"}
+	}
+	if t.Title == "" {
+		t = &TrackView{Title: "A track with no name", Artist: t.Artist, ImageURL: t.ImageURL, DurationMS: t.DurationMS}
 	}
 	key, name := target(g, d)
 	info := stack("v", 3, text(t.Title, "weight", "medium"))
@@ -304,8 +334,14 @@ func viewNowCompact(ctx context.Context, v *viewCall) (string, node) {
 	if playing {
 		toggle = round("pause", "Pause", "pause", "transport", node{"action": "pause", key: name}, "on", true)
 	}
-	row := stack("h", 10, cover(t, 52), info, toggle,
-		round("next", "Next", "next", "transport", node{"action": "next", key: name}))
+	next := round("next", "Next", "next", "transport", node{"action": "next", key: name})
+	if source != "" {
+		next = nil
+		if source == "tv" {
+			toggle = nil
+		}
+	}
+	row := stack("h", 10, cover(t, 52), info, toggle, next)
 	row["align"] = "center"
 	return "", stack("v", 8, row, playhead(st, t))
 }
@@ -336,6 +372,25 @@ func deviceKind(d *ConnectDevice) string {
 	return "Speaker"
 }
 
+// groupLine says in one line what a group is on: the track, the source
+// (TV, Line-in, a station), or that nothing plays. It is never empty.
+func groupLine(g *Group) string {
+	switch {
+	case g.Source != "":
+		return g.SourceName
+	case g.Track == nil || g.State == "idle":
+		return "Nothing playing"
+	}
+	what := g.Track.Title
+	if what == "" {
+		what = "A track with no name"
+	}
+	if g.Track.Artist != "" {
+		what += " · " + g.Track.Artist
+	}
+	return what
+}
+
 func viewRooms(ctx context.Context, v *viewCall) (string, node) {
 	h := v.state.Household
 	if h == nil || len(h.Groups) == 0 {
@@ -361,13 +416,7 @@ func viewRooms(ctx context.Context, v *viewCall) (string, node) {
 				}
 				title += " · with " + strings.Join(others, ", ")
 			}
-			what := "Nothing playing"
-			if g.Track != nil && g.State != "idle" {
-				what = g.Track.Title
-				if g.Track.Artist != "" {
-					what += " · " + g.Track.Artist
-				}
-			}
+			what := groupLine(g)
 			tone := "muted"
 			if g.State == "playing" {
 				tone = "accent"
@@ -444,7 +493,7 @@ func viewRoomsSheet(ctx context.Context, v *viewCall) (string, node) {
 		if g == nil {
 			return "Group rooms", text("The music is on "+d.Name+". Move it to a room first.", "tone", "muted")
 		}
-		kids = append(kids, text("Playing "+trackText(g.Track)+". Tick the rooms that should play it.", "tone", "muted"))
+		kids = append(kids, text("Playing "+focusText(g, d)+". Tick the rooms that should play it.", "tone", "muted"))
 		for _, name := range h.RoomNames() {
 			r, err := h.FindRoom(name)
 			if err != nil {
@@ -470,7 +519,7 @@ func viewRoomsSheet(ctx context.Context, v *viewCall) (string, node) {
 	} else {
 		from = d.Name
 	}
-	kids = append(kids, text(trackText(focusTrack(g, d))+" is on "+from+". Move it to:", "tone", "muted"))
+	kids = append(kids, text(focusText(g, d)+" is on "+from+". Move it to:", "tone", "muted"))
 	for _, name := range h.RoomNames() {
 		r, err := h.FindRoom(name)
 		if err != nil {
@@ -491,11 +540,15 @@ func viewRoomsSheet(ctx context.Context, v *viewCall) (string, node) {
 	return "Move music", stack("v", 8, kids...)
 }
 
-func focusTrack(g *Group, d *ConnectDevice) *TrackView {
+// focusText names what the focused group or device is on, in a sentence.
+func focusText(g *Group, d *ConnectDevice) string {
 	if g != nil {
-		return g.Track
+		if g.Source != "" {
+			return g.SourceName
+		}
+		return trackText(g.Track)
 	}
-	return d.Track
+	return trackText(d.Track)
 }
 
 // ---- next
@@ -505,6 +558,9 @@ func viewNext(ctx context.Context, v *viewCall) (string, node) {
 	g, _ := st.focus()
 	q := st.Queue
 	if g == nil || q == nil || q.Position < 1 || q.Position >= len(q.Tracks) {
+		if g != nil && g.Source == "" && len(st.ConnectQueue) > 0 {
+			return "", spotifyQueue(st)
+		}
 		return "", node{"type": "list", "id": "queue", "empty": "Nothing queued.", "items": []node{}}
 	}
 	var src *playSource
@@ -576,6 +632,46 @@ func viewNext(ctx context.Context, v *viewCall) (string, node) {
 	return "", stack("v", 10, list, text(strings.Join(foot, " · "), "style", "caption", "tone", "muted"))
 }
 
+// spotifyQueue draws Spotify's own queue, for a room the Spotify app is
+// driving. The rows can be read and nothing else: the queue is Spotify's
+// to change, so they carry no ref and no swipe actions.
+func spotifyQueue(st *PluginState) node {
+	var items []node
+	seen := map[string]bool{}
+	var left int64
+	for i := range st.ConnectQueue {
+		t := &st.ConnectQueue[i]
+		left += t.DurationMS
+		id := "s-" + t.ID
+		if t.ID == "" || seen[id] {
+			id = "s" + strconv.Itoa(i+1) + "-" + t.ID
+		}
+		seen[id] = true
+		title := t.Title
+		if title == "" {
+			title = "A track with no name"
+		}
+		it := node{"id": id, "title": title, "leading": []string{}, "trailing": []string{}}
+		if t.Artist != "" {
+			it["subtitle"] = t.Artist
+		}
+		if t.DurationMS > 0 {
+			it["meta"] = clockMS(t.DurationMS)
+		}
+		items = append(items, it)
+	}
+	list := node{"type": "list", "id": "queue", "empty": "Nothing queued.", "max_rows": connectQueueMax, "items": items}
+	note := "Spotify's queue"
+	if st.ConnectQueueDevice != "" {
+		note += " on " + st.ConnectQueueDevice
+	}
+	note += ". Change it in the Spotify app."
+	if left > 0 {
+		note = spanText(left) + " · " + note
+	}
+	return stack("v", 10, list, text(note, "style", "caption", "tone", "muted"))
+}
+
 func spanText(ms int64) string {
 	m := (ms + 30000) / 60000
 	if m < 60 {
@@ -613,6 +709,9 @@ func viewForYou(ctx context.Context, v *viewCall) (string, node) {
 	card(freshKey, "fresh", "Fresh", "Made")
 
 	var kids []node
+	if why := ListsFailure(ctx); why != "" {
+		kids = append(kids, text("Could not make today's lists: "+why, "tone", "warn"))
+	}
 	if len(cards) > 0 {
 		kids = append(kids, node{"type": "grid", "columns": 2, "gap": 12, "children": cards})
 	}
@@ -706,34 +805,78 @@ func dayClock(t time.Time, now time.Time) string {
 	return t.Format("Mon 3:04 PM")
 }
 
+// recentRow is one track of the Recently tile: its plays in the window
+// taken together.
+type recentRow struct {
+	first HistoryRow // the newest play
+	plays int
+	rooms []string // where it played, the newest first
+	seen  map[string]bool
+}
+
 func viewRecent(ctx context.Context, v *viewCall) (string, node) {
-	rows, _ := History(ctx, HistoryFilter{Kind: "play_started", Since: 7 * 24 * time.Hour, Limit: 40})
+	plays, _ := History(ctx, HistoryFilter{Kind: "play_started", Since: 7 * 24 * time.Hour, Limit: 500})
 	now := pluginNow()
-	var items []node
-	last := ""
-	for _, r := range rows {
-		if r.Track == nil || r.Track.Title == "" || r.Track.TrackID == last {
+	// One row per track, in the order of each track's newest play.
+	var order []*recentRow
+	byID := map[string]*recentRow{}
+	for _, p := range plays {
+		if p.Track == nil || p.Track.Title == "" {
 			continue
 		}
-		last = r.Track.TrackID
-		it := node{"id": "h" + strconv.FormatInt(r.ID, 10), "ref": r.Track.TrackID, "title": r.Track.Title,
-			"meta": dayClock(r.OccurredAt, now)}
-		if r.Track.Artist != "" {
-			it["subtitle"] = r.Track.Artist
+		r := byID[p.Track.TrackID]
+		if r == nil {
+			r = &recentRow{first: p, seen: map[string]bool{}}
+			byID[p.Track.TrackID] = r
+			order = append(order, r)
 		}
-		items = append(items, it)
-		if len(items) == 12 {
-			break
+		r.plays++
+		if p.Zone != "" && !r.seen[p.Zone] {
+			r.seen[p.Zone] = true
+			r.rooms = append(r.rooms, p.Zone)
 		}
 	}
-	if items == nil {
-		items = []node{}
+	if len(order) > 12 {
+		order = order[:12]
+	}
+	ids := make([]string, len(order))
+	for i, r := range order {
+		ids[i] = r.first.Track.TrackID
+	}
+	verdicts, _ := dailyFeedbackVerdicts(ctx, ids)
+
+	items := []node{}
+	for _, r := range order {
+		t := r.first.Track
+		it := node{"id": "h" + strconv.FormatInt(r.first.ID, 10), "ref": t.TrackID, "title": t.Title,
+			"meta": dayClock(r.first.OccurredAt, now)}
+		if t.Artist != "" {
+			it["subtitle"] = t.Artist
+		}
+		// Where it played, and how often when more than once.
+		var detail []string
+		if len(r.rooms) > 0 {
+			detail = append(detail, strings.Join(r.rooms, ", "))
+		}
+		if r.plays > 1 {
+			detail = append(detail, fmt.Sprintf("%d plays", r.plays))
+		}
+		if len(detail) > 0 {
+			it["preview"] = strings.Join(detail, " · ")
+		}
+		if neverAgain(verdicts[t.TrackID]) {
+			it["badge"] = "NEVER"
+		}
+		items = append(items, it)
 	}
 	return "", node{"type": "list", "id": "history", "empty": "Nothing played yet.", "items": items,
 		"actions": []node{{"id": "queue", "label": "Queue", "icon": "pin", "tone": "accent", "effect": "keep",
 			"plugin": node{"tool": "queue", "args": node{"action": "add", "query": "spotify:track:{{item.ref}}"}}}},
 		"leading": []string{"queue"}}
 }
+
+// neverAgain reports whether a verdict keeps a track out of every list.
+func neverAgain(verdict string) bool { return verdict == "hate" || verdict == "skip-forever" }
 
 // ---- limits
 

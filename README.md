@@ -189,8 +189,8 @@ zone's coordinator.
 ```bash
 spot zones
 # ZONE         COORDINATOR
-# Parlor       192.168.0.42
-# Living Room  192.168.0.43
+# Parlor       192.0.2.42
+# Living Room  192.0.2.43
 ```
 
 Set `SONOS_HOST=<ip>` to skip SSDP if multicast is blocked on your network.
@@ -204,7 +204,7 @@ playback request.
 ```bash
 spot diag Parlor
 # zone:        Parlor
-# coordinator: 192.168.0.42
+# coordinator: 192.0.2.42
 # sid:         12
 # type:        57863
 # sn:          1  (override with SONOS_SN env var)
@@ -316,7 +316,7 @@ List playlists you own or follow. Walks all pages.
 ```bash
 spot playlists
 # NAME            OWNER  TRACKS  PUBLIC
-# Mowing music    jeff   42      false
+# Mowing music    you    42      false
 # …
 ```
 
@@ -1048,7 +1048,26 @@ drafts are in `spot.db`).
   changed. It asks to be called again a second after the track ends, at
   most 15 seconds later while something plays, and every two minutes when
   the house is quiet. Once a day, after six in the morning, it rebuilds
-  Daily and Fresh for the For you tile.
+  Daily and Fresh for the For you tile; when they were never built (a new
+  install) the first round builds them, whatever the hour. A build that
+  fails is tried again half an hour later, and until one works the tile
+  says "Could not make today's lists:" with the reason.
+- **Music spot did not start.** A track started in the Sonos or Spotify
+  app comes without a Spotify id. spot looks it up on Spotify by title
+  and artist (preferring the same album) and remembers the answer in
+  `spot.db`, a miss for a day. Found, it has its cover and length and can
+  be liked, added to a playlist and seen in the history like any other.
+  Not found, the tile shows the speaker's own picture when the gateway
+  may fetch it, and offers no Like. A room on the television, a line-in
+  or a radio station is named for that ("TV", "Line-in", the station's
+  name) and has nothing to like or queue.
+- **Up next for a room the Spotify app drives.** A room picked in the
+  Spotify app plays through Spotify Connect and does not use the
+  speaker's queue. Up next then lists Spotify's own queue, to read only:
+  it is changed in the Spotify app.
+- **Recently.** One row per track, with the rooms it played in, how many
+  times when more than once, and a `NEVER` badge on a track marked
+  `hate` or `skip-forever`.
 - **No network in a view.** A view draws from what the last write call or
   timer round saved, so the gateway can draw one at any time. Only the
   first drawing after an install reads the rooms itself.
@@ -1068,7 +1087,29 @@ catalog. To try spot by hand against the same fakes:
 go run ./cmd/spot-fake -dir /tmp/spot-fake &
 set -a; . /tmp/spot-fake/env; set +a
 spot rooms
+echo '{"protocol":1,"tool":"tick","context":{"origin":"timer"}}' | spot conduit call tick
+echo '{"protocol":1,"view":"rooms"}' | spot conduit view rooms
 ```
+
+The env file names the fake speakers and the fake API and puts the token,
+config and database in that directory, so nothing of yours is read. The
+household it starts has one of each thing the Music page draws:
+
+| Room | Plays |
+|------|-------|
+| Kitchen, with Den | a playlist from the speaker's own queue |
+| Porch | a track started in another app: names and a picture on the speaker, no Spotify id, and not in the fake catalog |
+| Living Room | the television |
+| Study | a radio station, "Harbour FM" |
+| Office | picked in the Spotify app (Spotify Connect): the speaker's queue is empty and the fake Spotify holds what is next |
+| Bedroom | nothing |
+
+`-playing`, `-group`, `-other`, `-tv`, `-radio`, `-station` and `-connect`
+choose the rooms; an empty value leaves that one out. Now playing and Up
+next follow the first room playing a track, so start with `-playing ''`
+(or pause Kitchen) to see Spotify's queue for Office. `spot auth --paste`
+and `spot auth --listen` work against the fake too: its authorize page
+always agrees.
 
 ## License
 

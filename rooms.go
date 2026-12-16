@@ -38,6 +38,12 @@ type Group struct {
 	QueuePos   int   `json:"queue_pos,omitempty"` // 1-based; 0 when not playing from the queue
 	QueueLen   int   `json:"queue_len,omitempty"`
 	Volume     int   `json:"volume"` // the group volume
+	// Source says what the group is on when that is not a track: "tv",
+	// "line-in" or "radio" ("" for a track, or nothing). SourceName is
+	// how to say it: "TV", "Line-in", the station's name or "Radio".
+	// Track is nil then.
+	Source     string `json:"source,omitempty"`
+	SourceName string `json:"source_name,omitempty"`
 }
 
 // TrackView is a track as shown to a person.
@@ -238,25 +244,98 @@ func readGroupPlayback(ctx context.Context, g *Group) {
 		g.State = "idle"
 		return
 	}
-	t := &TrackView{ID: extractSpotifyTrackID(pi.URI), DurationMS: parseSonosTimeMS(pi.Duration)}
+	var d didlLite
 	if pi.Metadata != "" && pi.Metadata != "NOT_IMPLEMENTED" {
-		var d didlLite
-		if err := xml.Unmarshal([]byte(pi.Metadata), &d); err == nil {
-			t.Title, t.Artist, t.Album = d.Item.Title, d.Item.Creator, d.Item.Album
-		}
+		_ = xml.Unmarshal([]byte(pi.Metadata), &d)
+	}
+	mi, mierr := getMediaInfo(ctx, host)
+	if mierr != nil {
+		mi = &mediaInfo{}
+	}
+	if g.Source, g.SourceName = sourceOf(pi.URI, mi, &d); g.Source != "" {
+		// The television, a line-in or a station: there is no track to
+		// show, like or queue after.
+		return
+	}
+	t := &TrackView{ID: extractSpotifyTrackID(pi.URI), DurationMS: parseSonosTimeMS(pi.Duration),
+		Title: d.Item.Title, Artist: d.Item.Creator, Album: d.Item.Album,
+		// The speaker's own picture, until Spotify's is known.
+		ImageURL: speakerArt(host, d.Item.AlbumArtURI)}
+	if t.ID == "" && t.Title == "" {
+		// Something with no name and no id: nothing to say is playing.
+		g.State = "idle"
+		return
 	}
 	g.Track = t
 	g.PositionMS = parseSonosTimeMS(pi.Position)
-	if mi, err := getMediaInfo(ctx, host); err == nil {
+	if mierr == nil {
 		g.QueueLen = mi.NrTracks
 		if strings.HasPrefix(mi.CurrentURI, "x-rincon-queue:") {
 			g.QueuePos = pi.Track
 		}
 	}
-	if g.State == "idle" && g.Track.ID != "" && g.PositionMS > 0 {
+	if g.State == "idle" && g.PositionMS > 0 {
 		// Stopped mid-track: to a person that is paused.
 		g.State = "paused"
 	}
+}
+
+// radioURIs are how a speaker names a station it streams.
+var radioURIs = []string{"x-sonosapi-stream:", "x-sonosapi-radio:", "x-sonosapi-hls:", "x-rincon-mp3radio:", "hls-radio:", "aac:"}
+
+func hasAnyPrefix(s string, prefixes ...string) bool {
+	for _, p := range prefixes {
+		if strings.HasPrefix(s, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// sourceOf names what a group is on when that is not a track, from the
+// address the speaker plays: the television, a line-in, or a radio
+// station (by its name when the speaker knows it). A station that names
+// the track it is on (title and artist) is shown as that track.
+func sourceOf(trackURI string, mi *mediaInfo, d *didlLite) (kind, name string) {
+	for _, u := range []string{trackURI, mi.CurrentURI} {
+		switch {
+		case strings.HasPrefix(u, "x-sonos-htastream:"):
+			return "tv", "TV"
+		case strings.HasPrefix(u, "x-rincon-stream:"):
+			return "line-in", "Line-in"
+		}
+	}
+	if !hasAnyPrefix(trackURI, radioURIs...) && !hasAnyPrefix(mi.CurrentURI, radioURIs...) {
+		return "", ""
+	}
+	if d.Item.Title != "" && d.Item.Creator != "" {
+		return "", ""
+	}
+	name = "Radio"
+	if mi.CurrentURIMetaData != "" && mi.CurrentURIMetaData != "NOT_IMPLEMENTED" {
+		var station didlLite
+		if err := xml.Unmarshal([]byte(mi.CurrentURIMetaData), &station); err == nil {
+			if s := strings.TrimSpace(station.Item.Title); s != "" {
+				name = s
+			}
+		}
+	}
+	return "radio", name
+}
+
+// speakerArt makes the picture address a speaker gives for a track one a
+// client can fetch: an absolute address as it is, a path on the speaker
+// ("/getaa?...") against the speaker's own address. Whether a gateway may
+// fetch from the speaker is the gateway's to decide.
+func speakerArt(host, art string) string {
+	art = strings.TrimSpace(art)
+	switch {
+	case strings.HasPrefix(art, "https://"), strings.HasPrefix(art, "http://"):
+		return art
+	case strings.HasPrefix(art, "/") && host != "":
+		return speakerURL(host, art)
+	}
+	return ""
 }
 
 // roomVolume reads one room's volume.

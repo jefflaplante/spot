@@ -25,12 +25,12 @@ Spotify Connect device list when idle.
 `spot` needs three things present at runtime:
 
 - `SPOTIFY_ID` and `SPOTIFY_SECRET` env vars
-- A `.spotify-cache` file (the OAuth refresh token; default cwd, override
-  via `SPOTIFY_TOKEN_PATH`)
+- The token file from `spot auth` (default `~/.config/spot/token.json`,
+  override via `SPOTIFY_TOKEN_PATH`; `spot auth status` checks it)
 - LAN reachability to the Sonos household (or `SONOS_HOST=<ip>` if
   multicast is blocked)
 
-If a `spot` command errors with "open token cache: ... no such file" or
+If a `spot` command errors with "spot is not signed in to Spotify" or
 "SPOTIFY_ID and SPOTIFY_SECRET must be set", tell the user they need to
 run `spot auth` once interactively, with the env vars set, on a machine
 with a browser (or via SSH port-forward `ssh -L 8888:127.0.0.1:8888 …`).

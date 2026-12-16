@@ -74,6 +74,12 @@ CREATE TABLE IF NOT EXISTS agent_actions (
   detail  TEXT NOT NULL DEFAULT ''
 );
 
+CREATE TABLE IF NOT EXISTS track_matches (
+  key       TEXT PRIMARY KEY,
+  track_id  TEXT NOT NULL DEFAULT '',
+  looked_at INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS state (
   key        TEXT PRIMARY KEY,
   value      TEXT NOT NULL,
