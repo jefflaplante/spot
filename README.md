@@ -47,15 +47,19 @@ cd spot
 make install        # or: make build  →  ./spot
 ```
 
-`make install` runs `go install ./cmd/spot`, placing the `spot` binary in
-`$(go env GOBIN)` (typically `~/go/bin`). Add that to `PATH` if you haven't
-already. `make build` produces `./spot` in the repo root instead.
+`make install` builds `spot` and copies it to `~/.local/bin/spot`
+(`PREFIX := $(HOME)/.local`, as the other tools in this family do; no
+sudo). Put `~/.local/bin` on `PATH` if it is not there. To install
+somewhere else: `make install PREFIX=/some/where`. `make uninstall`
+removes it, `make build` leaves `./spot` in the repo root, and `make help`
+lists the targets.
 
 ### 3. One-time OAuth
 
-The agent needs a refresh token, which requires an interactive consent
-screen exactly once. After that, the token cache (`.spotify-cache`)
-persists indefinitely.
+The agent needs a refresh token, which takes one sign-in in a browser.
+After that the token is kept in `~/.config/spot/token.json` (see
+[Where spot keeps its files](#where-spot-keeps-its-files)) and renewed
+without you.
 
 Set the credentials and run `auth`:
 
@@ -65,29 +69,41 @@ export SPOTIFY_SECRET=<your client secret>
 spot auth
 ```
 
-The command prints a Spotify authorization URL and starts a tiny HTTP
-listener on `127.0.0.1:8888` to catch the redirect.
+On a machine with a browser, spot listens on the redirect address
+(`127.0.0.1:8888` unless `SPOTIFY_REDIRECT_URI` says otherwise) and prints
+an address to open. Sign in, and the browser says "Signed in. You can
+close this tab."
 
-#### If the Linux host has no browser (typical for a VM)
+#### On a server with no browser
 
-Open an SSH session with a port forward, then run `auth` inside it:
+Over SSH, or on a Linux machine with no display, `spot auth` does not
+listen. It prints the address and waits for you to paste one back:
+
+1. Open the printed address in a browser on any device and sign in.
+2. The browser then goes to an address that starts with
+   `http://127.0.0.1:8888/callback?code=` and shows a page that cannot be
+   loaded. That is expected: nothing listens there.
+3. Copy that whole address from the address bar, paste it into the
+   waiting `spot auth` and press Enter.
+
+`spot auth --paste` does this on any machine.
+
+The other way is an SSH tunnel, so the browser's last step reaches the
+server. On the computer with the browser:
 
 ```bash
-ssh -L 8888:127.0.0.1:8888 user@vm
-# inside the SSH session:
-export SPOTIFY_ID=...
-export SPOTIFY_SECRET=...
-spot auth
+ssh -L 8888:127.0.0.1:8888 <server>
 ```
 
-Copy the printed URL into a browser **on your laptop**. The browser hits
-`127.0.0.1:8888`, which the SSH tunnel forwards to the listener on the VM.
-You'll see "Authed. You can close this tab." and `spot` will print
-`authed as: <your name>`.
+Leave that open. On the server run `spot auth --listen` and open the
+address it prints in the browser on your computer. The port is the one in
+the redirect address; `spot auth --help` prints the command with the port
+your setup uses.
 
-A `.spotify-cache` file (mode `0600`) is written in the working directory.
-Treat it like a credential — anyone with this file plus your client
-secret can control your Spotify playback.
+Either way spot ends with `Signed in as: <your name>`. Treat the token
+file like a credential: anyone with it and your client secret can control
+your Spotify playback. `spot auth status` shows where the file is and
+whether it still works.
 
 ### 4. Verify Sonos is reachable
 
@@ -117,18 +133,38 @@ harness.
 
 #### `spot auth`
 
-One-time OAuth bootstrap. Reads `SPOTIFY_ID` and `SPOTIFY_SECRET` from the
-environment, opens an HTTP listener on `127.0.0.1:8888`, prints the Spotify
-authorization URL, and writes the refresh token to `.spotify-cache` (or
-`SPOTIFY_TOKEN_PATH`) once you complete the consent screen.
+The one-time sign-in. Reads `SPOTIFY_ID` and `SPOTIFY_SECRET` from the
+environment, prints the Spotify address to open, and writes the token to
+`~/.config/spot/token.json` (or `SPOTIFY_TOKEN_PATH`).
 
 ```bash
-spot auth
+spot auth            # chooses: paste over SSH or with no display, else listen
+spot auth --paste    # paste back the address the browser ends on
+spot auth --listen   # listen on the redirect address's port
 ```
 
-After this runs once, the harness can use every other command without any
-further interaction. See [§ 3. One-time OAuth](#3-one-time-oauth) for the
-SSH port-forward dance if your VM has no browser.
+After this runs once, every other command works without you. See
+[§ 3. One-time OAuth](#3-one-time-oauth) for a server with no browser.
+
+#### `spot auth status`
+
+Where spot's three files are and why (default, set by a variable, or
+copied from an older place), whether the token is there, when it runs
+out, and whether Spotify renews it. It asks for a new access token now and
+saves it, and exits `1` when the sign-in does not work.
+
+```bash
+spot auth status
+# token    /home/agent/.config/spot/token.json
+#          default; there
+# config   /home/agent/.config/spot/config.json
+#          default; not there
+# database /home/agent/.local/share/spot/spot.db
+#          copied from /var/lib/conduit/plugins/spot/spot.db; there
+#
+# expires:   2026-12-16 15:04 PST (in 1h0m0s)
+# refresh:   works
+```
 
 ### Discovery and introspection
 
@@ -679,21 +715,49 @@ so `Play` is safe to call from multiple goroutines without explicit setup.
 
 ## Configuration
 
-All configuration is environment variables.
+Credentials and overrides are environment variables.
 
 | Variable               | Required | Default                              | Notes                                                         |
 |------------------------|----------|--------------------------------------|---------------------------------------------------------------|
 | `SPOTIFY_ID`           | yes      |                                      | Client ID from the Spotify dashboard.                         |
 | `SPOTIFY_SECRET`       | yes      |                                      | Client secret from the Spotify dashboard.                     |
-| `SPOTIFY_REDIRECT_URI` | no       | `http://127.0.0.1:8888/callback`     | Must match the URI registered on the app exactly.             |
-| `SPOTIFY_TOKEN_PATH`   | no       | `.spotify-cache` (in cwd)            | Where the OAuth refresh token is persisted. Mode `0600`.      |
-| `SPOT_DB_PATH`         | no       | `spot.db` next to `SPOTIFY_TOKEN_PATH` | Where the local memory SQLite file lives. Mode `0600`. See [Privacy](#privacy). |
+| `SPOTIFY_REDIRECT_URI` | no       | `http://127.0.0.1:8888/callback`     | Must match the URI registered on the app exactly. `spot auth --listen` listens on its port. |
+| `SPOTIFY_TOKEN_PATH`   | no       | `~/.config/spot/token.json`          | The sign-in. Mode `0600`.                                     |
+| `SPOT_CONFIG`          | no       | `~/.config/spot/config.json`         | The agent's limits. See [What the agent may do](#what-the-agent-may-do). |
+| `SPOT_DB_PATH`         | no       | `~/.local/share/spot/spot.db`        | History, drafts and the plugin's state. Mode `0600`. See [Privacy](#privacy). |
 | `SONOS_HOST`           | no       |                                      | Skip SSDP discovery; use this Sonos IP for topology lookup.   |
 | `SONOS_SN`             | no       | `1`                                  | Spotify "service number" in Sonos. Try `2` or `3` if playback fails on the Sonos path. |
 
-For an agent harness, set these in the unit file or whatever secret store
-you use, and pin `SPOTIFY_TOKEN_PATH` to an absolute path so the harness
-doesn't have to care about cwd.
+### Where spot keeps its files
+
+spot has one home, whoever starts it: you in a shell, a Conduit gateway,
+a systemd unit. So the command line and the plugin share one sign-in, one
+history and one set of limits.
+
+| File | What | Mode |
+|------|------|------|
+| `~/.config/spot/token.json` | the Spotify sign-in | `0600`, directory `0700` |
+| `~/.config/spot/config.json` | the agent's limits | |
+| `~/.local/share/spot/spot.db` | history, drafts, the plugin's state | `0600`, directory `0700` |
+
+`XDG_CONFIG_HOME` and `XDG_DATA_HOME` move the two directories.
+`SPOTIFY_TOKEN_PATH`, `SPOT_CONFIG` and `SPOT_DB_PATH` each put one file
+somewhere else and always win. Since the home follows the user, run the
+plugin and your own commands as the same user (or point both at the same
+files with the three variables).
+
+Older versions kept the files elsewhere: in the working directory
+(`.spotify-cache`, `spot.json`, `spot.db`), or in the directory a Conduit
+gateway gave the plugin (`CONDUIT_PLUGIN_DATA`). That directory no longer
+decides anything. The first run that finds a file missing at the new
+place copies it from the plugin's directory, or else from the working
+directory when a `.spotify-cache` is there. It copies, never moves and
+never overwrites, says so once on stderr, and leaves the old files where
+they were; delete them when you are satisfied. `spot auth status` shows
+where each file is and where it came from.
+
+Back these files up yourself: they are outside what `conduit backup`
+carries.
 
 ### Example systemd unit
 
@@ -705,9 +769,9 @@ After=network-online.target
 [Service]
 Environment=SPOTIFY_ID=...
 Environment=SPOTIFY_SECRET=...
-Environment=SPOTIFY_TOKEN_PATH=/var/lib/spot/token.json
-WorkingDirectory=/var/lib/spot
-ExecStart=/home/agent/go/bin/spot play "lofi beats" "Office"
+# The token, config and database are in the home of User (see
+# "Where spot keeps its files"); sign in once as that user.
+ExecStart=/home/agent/.local/bin/spot play "lofi beats" "Office"
 User=agent
 
 [Install]
@@ -746,10 +810,9 @@ This section covers exactly what it stores and how to get rid of it.
 
 ### Where it lives
 
-`SPOT_DB_PATH` if you set it; otherwise `spot.db` in the same
-directory as `SPOTIFY_TOKEN_PATH` (which defaults to `.spotify-cache`
-in the current working directory). The file is `chmod`'d to `0600` on
-first open.
+`SPOT_DB_PATH` if you set it; otherwise `~/.local/share/spot/spot.db`
+(see [Where spot keeps its files](#where-spot-keeps-its-files)). The file
+is `chmod`'d to `0600` and its directory to `0700` on first open.
 
 ### What it doesn't do
 
@@ -762,9 +825,7 @@ first open.
 ### How to clear it
 
 ```bash
-rm "$(printenv SPOT_DB_PATH || dirname "$(printenv SPOTIFY_TOKEN_PATH || echo .spotify-cache)")/spot.db"
-# or just:
-rm spot.db
+rm "${SPOT_DB_PATH:-${XDG_DATA_HOME:-$HOME/.local/share}/spot/spot.db}"
 ```
 
 The next `spot` invocation re-creates an empty schema. Feedback
@@ -797,7 +858,7 @@ ever resolved on this machine.
   underlying client doesn't auto-retry. Don't poll `/me/player` more than
   ~once per second.
 - **Refresh-token rotation.** The library writes refreshed tokens back to
-  `SPOTIFY_TOKEN_PATH` on every refresh, so harness restarts after long
+  the token file on every refresh, so harness restarts after long
   uptimes don't fail. Don't symlink or bind-mount that file read-only.
 
 ## Project layout
@@ -922,8 +983,8 @@ commands are never limited.
 - A playlist is deleted only when you say yes in a conversation.
 
 Pausing, skipping, turning down, queueing and making drafts are always
-allowed. The file is `config.json` in the plugin's data directory, or
-`spot.json` beside the token, or the path in `SPOT_CONFIG`; without a
+allowed. The file is `~/.config/spot/config.json`, or the path in
+`SPOT_CONFIG`; without a
 file the values above hold. A file that cannot be read lifts nothing: the
 agent is then refused everything the limits cover. `spot limits` shows the
 limits and what the agent did, was capped at, or was refused.
@@ -939,7 +1000,6 @@ spot's views.
 {
   "name": "spot",
   "path": "~/.local/bin/spot",
-  "private_data": true,
   "env": {"SPOTIFY_ID": "${SPOTIFY_ID}", "SPOTIFY_SECRET": "${SPOTIFY_SECRET}"},
   "timeout_seconds": 60,
   "tiles": ["now_compact", "now", "rooms", "next", "foryou", "recent", "limits"],
@@ -949,10 +1009,24 @@ spot's views.
 }
 ```
 
-With `private_data` the gateway gives spot a directory of its own, and
-spot keeps its token (`.spotify-cache`), `spot.db` and `config.json`
-there. Copy an existing token in, or run `spot auth` with
-`CONDUIT_PLUGIN_DATA` set to that directory.
+`make install` puts the binary at that path. The plugin needs no
+`private_data`: spot keeps its token, config and database in its own home
+(`~/.config/spot` and `~/.local/share/spot` of the user the gateway runs
+as; see [Where spot keeps its files](#where-spot-keeps-its-files)), the
+same files `spot` uses from a shell. Sign in once as that user with
+`spot auth`; on a server that is the paste or tunnel way in
+[§ 3. One-time OAuth](#3-one-time-oauth).
+
+A gateway that ran an older spot with `"private_data": true` holds the
+token, config and database in the plugin's directory. Keep the setting
+for the first run of the new version: it is how spot is told where that
+directory is, and that run copies the three files to the new home (the
+gateway's log shows a `spot: copied ...` line for each). After that the
+setting can go.
+
+`conduit backup` does not carry `~/.config/spot` or `~/.local/share/spot`.
+Back them up yourself, or sign in again after a restore (history and
+drafts are in `spot.db`).
 
 - **Tools.** Reads: `now`, `rooms`, `search`, `history`, `stats`, `top`,
   `recent`, `playlists`, `mix`, `daily`, `fresh`, `deeper`, `rabbithole`.

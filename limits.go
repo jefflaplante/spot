@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 )
@@ -47,18 +46,6 @@ type AgentLimits struct {
 // DefaultConfig is what holds without a config file.
 func DefaultConfig() Config {
 	return Config{Agent: AgentLimits{MaxVolume: 40, QuietStart: "22:00", QuietEnd: "07:00"}}
-}
-
-// configPath is where the config file is: SPOT_CONFIG, else config.json
-// in the plugin data directory, else spot.json beside the token.
-func configPath() string {
-	if p := os.Getenv("SPOT_CONFIG"); p != "" {
-		return p
-	}
-	if d := dataDir(); d != "" {
-		return filepath.Join(d, "config.json")
-	}
-	return filepath.Join(filepath.Dir(tokenPath()), "spot.json")
 }
 
 // LoadConfig reads the config file. A missing file gives the defaults. A

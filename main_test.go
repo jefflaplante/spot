@@ -25,7 +25,13 @@ func TestMain(m *testing.M) {
 	os.Setenv("SONOS_HOST", "127.0.0.1:1")              // nothing listens there
 	os.Setenv("SPOTIFY_API_URL", "http://127.0.0.1:1/") // nor there
 	os.Setenv("SPOTIFY_TOKEN_URL", "http://127.0.0.1:1/token")
+	// Nothing may read or write the developer's own ~/.config/spot or
+	// ~/.local/share/spot, even a test that clears the three paths above.
+	os.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, "xdg-config"))
+	os.Setenv("XDG_DATA_HOME", filepath.Join(dir, "xdg-data"))
+	os.Setenv("SPOTIFY_AUTH_URL", "http://127.0.0.1:1/authorize")
 	os.Unsetenv("CONDUIT_PLUGIN_DATA")
+	os.Unsetenv("SPOTIFY_REDIRECT_URI")
 	settleDelay, confirmWait = 0, 0
 	code := m.Run()
 	os.RemoveAll(dir)
@@ -67,13 +73,18 @@ func newWorld(t *testing.T, rooms ...string) *world {
 	t.Setenv("SONOS_HOST", w.sonos.AnyHost())
 	t.Setenv("SPOTIFY_API_URL", w.spotify.URL()+"/v1/")
 	t.Setenv("SPOTIFY_TOKEN_URL", w.spotify.URL()+"/api/token")
+	t.Setenv("SPOTIFY_AUTH_URL", w.spotify.URL()+"/authorize")
+	t.Setenv("SPOTIFY_ID", "fake-client")
+	t.Setenv("SPOTIFY_SECRET", "fake-secret")
 	resetForTest()
 	return w
 }
 
-// resetForTest drops the cached client and database so the next call
-// reads the environment again.
+// resetForTest drops the cached client, database and file places so the
+// next call reads the environment again.
 func resetForTest() {
+	homeOnce = sync.Once{}
+	homeFiles = Files{}
 	clientOnce = sync.Once{}
 	cachedClient, cachedErr = nil, nil
 	if dbConn != nil {

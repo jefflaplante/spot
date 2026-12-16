@@ -10,6 +10,7 @@ import (
 	"image/png"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -44,6 +45,19 @@ type Spotify struct {
 	playing bool
 	pos     time.Duration
 	since   time.Time
+
+	// Repeat starts the player's queue again when it ends, for a demo that
+	// should not fall silent.
+	Repeat bool
+
+	// Sign-in. DenyAuthorize makes the authorize page answer as when the
+	// user says no. codes are the codes handed out and not yet used, with
+	// the redirect address each was made for; refresh the refresh tokens
+	// that work ("fake-refresh" always does).
+	DenyAuthorize bool
+	codes         map[string]string
+	refresh       map[string]bool
+	authSeq       int
 
 	// Fail makes a kind of request answer with a status instead: keys
 	// are "top-tracks", "tracks-batch", "play", "queue". It stands in for
@@ -261,6 +275,14 @@ func (s *Spotify) PlayOn(deviceName string, trackIDs ...string) {
 	s.queue, s.idx, s.pos, s.playing, s.since = append([]string(nil), trackIDs...), 0, 0, true, s.clock.Now()
 }
 
+// AddDevice lists one more Connect device, as when a speaker is picked in
+// the Spotify app.
+func (s *Spotify) AddDevice(d Device) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.Devices = append(s.Devices, &d)
+}
+
 // RemoveDevice takes a device off the list, as when its app has been idle.
 func (s *Spotify) RemoveDevice(name string) {
 	s.mu.Lock()
@@ -350,6 +372,9 @@ func (s *Spotify) settle() {
 		}
 		s.pos -= d
 		s.idx++
+		if s.idx >= len(s.queue) && s.Repeat {
+			s.idx = 0
+		}
 	}
 	s.playing, s.pos = false, 0
 }
@@ -461,8 +486,12 @@ func (s *Spotify) serve(w http.ResponseWriter, r *http.Request) {
 		s.serveImage(w, strings.TrimSuffix(strings.TrimPrefix(path, "img/"), ".png"))
 		return
 	}
+	if path == "authorize" {
+		s.serveAuthorize(w, r)
+		return
+	}
 	if path == "api/token" {
-		writeJSON(w, 200, obj{"access_token": "fake-access", "token_type": "Bearer", "expires_in": 3600})
+		s.serveToken(w, r)
 		return
 	}
 	path, ok := strings.CutPrefix(path, "v1/")
@@ -492,6 +521,78 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+// serveAuthorize is the page a user signs in on. The fake's user always
+// agrees (or, with DenyAuthorize, never): the answer is the redirect a
+// browser would follow, with a code and the state it was given.
+func (s *Spotify) serveAuthorize(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	back, err := url.Parse(q.Get("redirect_uri"))
+	if err != nil || back.Host == "" || q.Get("client_id") == "" || q.Get("response_type") != "code" {
+		http.Error(w, "INVALID_CLIENT: Invalid redirect URI", http.StatusBadRequest)
+		return
+	}
+	s.mu.Lock()
+	s.requests = append(s.requests, "GET authorize")
+	answer := url.Values{"state": {q.Get("state")}}
+	if s.DenyAuthorize {
+		answer.Set("error", "access_denied")
+	} else {
+		s.authSeq++
+		code := fmt.Sprintf("fake-code-%d", s.authSeq)
+		if s.codes == nil {
+			s.codes = map[string]string{}
+		}
+		s.codes[code] = q.Get("redirect_uri")
+		answer.Set("code", code)
+	}
+	s.mu.Unlock()
+	back.RawQuery = answer.Encode()
+	http.Redirect(w, r, back.String(), http.StatusFound)
+}
+
+// serveToken trades a code for tokens, once, and a refresh token for a
+// new access token. Anything else is refused as Spotify refuses it.
+func (s *Spotify) serveToken(w http.ResponseWriter, r *http.Request) {
+	_ = r.ParseForm()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.requests = append(s.requests, "POST api/token "+r.PostForm.Get("grant_type"))
+	refuse := func(desc string) {
+		writeJSON(w, 400, obj{"error": "invalid_grant", "error_description": desc})
+	}
+	switch r.PostForm.Get("grant_type") {
+	case "authorization_code":
+		code := r.PostForm.Get("code")
+		made, ok := s.codes[code]
+		if !ok {
+			refuse("Invalid authorization code")
+			return
+		}
+		if made != r.PostForm.Get("redirect_uri") {
+			refuse("Invalid redirect URI")
+			return
+		}
+		delete(s.codes, code)
+		s.authSeq++
+		token := fmt.Sprintf("fake-refresh-%d", s.authSeq)
+		if s.refresh == nil {
+			s.refresh = map[string]bool{}
+		}
+		s.refresh[token] = true
+		writeJSON(w, 200, obj{"access_token": "fake-access", "token_type": "Bearer", "expires_in": 3600,
+			"refresh_token": token, "scope": r.PostForm.Get("scope")})
+	case "refresh_token":
+		token := r.PostForm.Get("refresh_token")
+		if token != "fake-refresh" && !s.refresh[token] {
+			refuse("Refresh token revoked")
+			return
+		}
+		writeJSON(w, 200, obj{"access_token": "fake-access-refreshed", "token_type": "Bearer", "expires_in": 3600})
+	default:
+		writeJSON(w, 400, obj{"error": "unsupported_grant_type"})
+	}
 }
 
 func (s *Spotify) serveImage(w http.ResponseWriter, id string) {
@@ -984,23 +1085,31 @@ func (s *Spotify) byPopularity(artistID string, n int) []obj {
 	return out
 }
 
-// search matches the words of q against names. A field filter
-// (artist:"Name") narrows tracks to that artist.
+// search matches the words of q against names. Field filters narrow the
+// tracks.
 func (s *Spotify) search(q, typ string, limit int) obj {
 	out := obj{}
-	artistFilter := ""
-	if i := strings.Index(q, "artist:"); i >= 0 {
-		rest := q[i+len("artist:"):]
+	// Field filters, as Spotify takes them: artist:"Name", track:"Title",
+	// album:"Name". What is left is matched as loose words.
+	filter := map[string]string{}
+	for _, field := range []string{"artist", "track", "album"} {
+		i := strings.Index(q, field+":")
+		if i < 0 {
+			continue
+		}
+		rest := q[i+len(field)+1:]
+		val := ""
 		if strings.HasPrefix(rest, `"`) {
 			if j := strings.Index(rest[1:], `"`); j >= 0 {
-				artistFilter = rest[1 : 1+j]
-				rest = rest[j+2:]
+				val, rest = rest[1:1+j], rest[j+2:]
 			}
 		} else {
-			artistFilter, rest, _ = strings.Cut(rest, " ")
+			val, rest, _ = strings.Cut(rest, " ")
 		}
+		filter[field] = val
 		q = strings.TrimSpace(q[:i] + " " + rest)
 	}
+	artistFilter := filter["artist"]
 	words := strings.Fields(strings.ToLower(q))
 	match := func(text string) bool {
 		low := strings.ToLower(text)
@@ -1019,6 +1128,12 @@ func (s *Spotify) search(q, typ string, limit int) obj {
 				tr := s.tracks[id]
 				a := s.artists[tr.ArtistID]
 				if artistFilter != "" && !strings.EqualFold(a.Name, artistFilter) {
+					continue
+				}
+				if f := filter["track"]; f != "" && !strings.Contains(strings.ToLower(tr.Name), strings.ToLower(f)) {
+					continue
+				}
+				if f := filter["album"]; f != "" && !strings.EqualFold(s.albums[tr.AlbumID].Name, f) {
 					continue
 				}
 				if match(tr.Name + " " + a.Name + " " + s.albums[tr.AlbumID].Name) {

@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"fmt"
 	"os"
-	"path/filepath"
 	"sync"
 	"time"
 
@@ -92,26 +91,18 @@ var (
 	dbErr  error
 )
 
-// dbPath returns the resolved on-disk location for spot.db. If SPOT_DB_PATH
-// is set, it wins. Otherwise the file is co-located with the OAuth token
-// cache directory (SPOTIFY_TOKEN_PATH, defaulting to ./.spotify-cache, so
-// spot.db lands next to it in the cwd).
-func dbPath() string {
-	if p := os.Getenv("SPOT_DB_PATH"); p != "" {
-		return p
-	}
-	if d := dataDir(); d != "" {
-		return filepath.Join(d, "spot.db")
-	}
-	return filepath.Join(filepath.Dir(tokenPath()), "spot.db")
-}
-
-// getDB lazily opens spot.db, runs migrations, and chmods it to 0600. The
+// getDB lazily opens spot.db (making its directory, 0700, when it is spot's
+// own), runs migrations, and chmods the file to 0600. The
 // connection is cached for the life of the process; subsequent callers get
 // the same handle.
 func getDB(ctx context.Context) (*sql.DB, error) {
 	dbOnce.Do(func() {
-		path := dbPath()
+		file := Paths().DB
+		path := file.Path
+		if err := privateDirFor(file); err != nil {
+			dbErr = fmt.Errorf("make the directory of %s: %w", path, err)
+			return
+		}
 		// Plugin calls are separate processes that may overlap (a tap
 		// beside the timer): wait for a writer instead of failing.
 		db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)")

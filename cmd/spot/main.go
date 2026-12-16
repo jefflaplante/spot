@@ -393,17 +393,7 @@ func main() {
 	}
 	root.PersistentFlags().BoolVar(&jsonOutput, "json", false, "emit machine-readable JSON instead of human-readable output")
 
-	root.AddCommand(&cobra.Command{
-		Use:   "auth",
-		Short: "Run the one-time OAuth bootstrap and write the token cache",
-		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := spot.Authenticate(cmd.Context()); err != nil {
-				return err
-			}
-			return emit(okResult{OK: true, Command: "auth"}, nil)
-		},
-	})
+	root.AddCommand(authCmd())
 
 	root.AddCommand(&cobra.Command{
 		Use:   "version",

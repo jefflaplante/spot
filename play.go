@@ -1,12 +1,11 @@
-// Package spotify is a minimal Spotify Web API helper for an agent harness
-// that wants to play tracks on Sonos (or any Spotify Connect device).
+// Package spot plays Spotify on Sonos rooms (or any Spotify Connect
+// device) for a person at a command line and for an agent harness.
 //
-// One-time setup, on a machine with a browser (or via SSH port-forward
-// `ssh -L 8888:127.0.0.1:8888 user@vm`):
+// One-time setup: `spot auth` (AuthenticateWith). On a server without a
+// browser it prints an address to open anywhere and takes the address the
+// browser ends on, pasted back; see auth.go.
 //
-//	spot.Authenticate(ctx)
-//
-// Then from the harness, as many times as you like:
+// Then, as many times as you like:
 //
 //	spot.Play(ctx, "bonobo migration", "Living Room")
 //	spot.Play(ctx, "spotify:track:4cOdK2wGLETKBW3PvgPWqT", "Kitchen")
@@ -16,17 +15,13 @@
 //	SPOTIFY_ID            (required)
 //	SPOTIFY_SECRET        (required)
 //	SPOTIFY_REDIRECT_URI  (default http://127.0.0.1:8888/callback)
-//	SPOTIFY_TOKEN_PATH    (default ./.spotify-cache)
+//	SPOTIFY_TOKEN_PATH    (default ~/.config/spot/token.json; see paths.go)
 package spot
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	mrand "math/rand/v2"
-	"net/http"
 	"os"
 	"strings"
 	"sync"
@@ -36,10 +31,7 @@ import (
 	"golang.org/x/oauth2"
 )
 
-const (
-	defaultRedirectURI = "http://127.0.0.1:8888/callback"
-	defaultTokenPath   = ".spotify-cache"
-)
+const defaultRedirectURI = "http://127.0.0.1:8888/callback"
 
 var (
 	clientOnce   sync.Once
@@ -73,22 +65,23 @@ func env(key, def string) string {
 	return def
 }
 
-func newAuthenticator() *spotifyauth.Authenticator {
-	return spotifyauth.New(
-		spotifyauth.WithRedirectURL(env("SPOTIFY_REDIRECT_URI", defaultRedirectURI)),
-		spotifyauth.WithScopes(spotifyScopes...),
-	)
-}
+// RedirectURI is the address Spotify sends the browser back to after the
+// sign-in: SPOTIFY_REDIRECT_URI, else the default. It must be one of the
+// redirect addresses registered on the Spotify app.
+func RedirectURI() string { return env("SPOTIFY_REDIRECT_URI", defaultRedirectURI) }
 
+// newOAuth2Config is the one OAuth configuration, for signing in and for
+// refreshing. SPOTIFY_AUTH_URL and SPOTIFY_TOKEN_URL point it at another
+// authorize page and token endpoint (a fake Spotify in tests).
 func newOAuth2Config() *oauth2.Config {
 	return &oauth2.Config{
 		ClientID:     os.Getenv("SPOTIFY_ID"),
 		ClientSecret: os.Getenv("SPOTIFY_SECRET"),
-		RedirectURL:  env("SPOTIFY_REDIRECT_URI", defaultRedirectURI),
+		RedirectURL:  RedirectURI(),
 		Scopes:       append([]string(nil), spotifyScopes...),
 		Endpoint: oauth2.Endpoint{
-			AuthURL:  spotifyauth.AuthURL,
-			TokenURL: spotifyauth.TokenURL,
+			AuthURL:  env("SPOTIFY_AUTH_URL", spotifyauth.AuthURL),
+			TokenURL: env("SPOTIFY_TOKEN_URL", spotifyauth.TokenURL),
 		},
 	}
 }
@@ -96,9 +89,8 @@ func newOAuth2Config() *oauth2.Config {
 // persistingSource writes refreshed tokens back to disk so the harness
 // survives restarts after a refresh.
 type persistingSource struct {
-	src  oauth2.TokenSource
-	path string
-	mu   sync.Mutex
+	src oauth2.TokenSource
+	mu  sync.Mutex
 }
 
 func (p *persistingSource) Token() (*oauth2.Token, error) {
@@ -108,32 +100,19 @@ func (p *persistingSource) Token() (*oauth2.Token, error) {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if f, err := os.OpenFile(p.path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600); err == nil {
-		_ = json.NewEncoder(f).Encode(tok)
-		_ = f.Close()
+	if err := writeToken(tok); err != nil {
+		fmt.Fprintln(os.Stderr, "spot: could not save the refreshed token:", err)
 	}
 	return tok, nil
 }
 
 func loadClient(ctx context.Context) (*sp.Client, error) {
-	path := tokenPath()
-	f, err := os.Open(path)
+	tok, err := readToken()
 	if err != nil {
-		return nil, fmt.Errorf("open token cache %s: %w (run Authenticate first)", path, err)
+		return nil, err
 	}
-	defer f.Close()
-
-	var tok oauth2.Token
-	if err := json.NewDecoder(f).Decode(&tok); err != nil {
-		return nil, fmt.Errorf("decode token: %w", err)
-	}
-
-	cfg := newOAuth2Config()
-	if u := os.Getenv("SPOTIFY_TOKEN_URL"); u != "" {
-		cfg.Endpoint.TokenURL = u // a fake token endpoint in tests
-	}
-	base := cfg.TokenSource(ctx, &tok)
-	src := oauth2.ReuseTokenSource(&tok, &persistingSource{src: base, path: path})
+	base := newOAuth2Config().TokenSource(ctx, tok)
+	src := oauth2.ReuseTokenSource(tok, &persistingSource{src: base})
 	return sp.New(oauth2.NewClient(ctx, src), apiOptions()...), nil
 }
 
@@ -155,73 +134,6 @@ func getClient(ctx context.Context) (*sp.Client, error) {
 		cachedClient, cachedErr = loadClient(ctx)
 	})
 	return cachedClient, cachedErr
-}
-
-// Authenticate runs the one-time OAuth flow and writes the token cache.
-func Authenticate(ctx context.Context) error {
-	if os.Getenv("SPOTIFY_ID") == "" || os.Getenv("SPOTIFY_SECRET") == "" {
-		return fmt.Errorf("SPOTIFY_ID and SPOTIFY_SECRET must be set")
-	}
-
-	stateBytes := make([]byte, 16)
-	if _, err := rand.Read(stateBytes); err != nil {
-		return fmt.Errorf("random state: %w", err)
-	}
-	state := hex.EncodeToString(stateBytes)
-
-	auth := newAuthenticator()
-	tokens := make(chan *oauth2.Token, 1)
-	errs := make(chan error, 1)
-
-	mux := http.NewServeMux()
-	mux.HandleFunc("/callback", func(w http.ResponseWriter, r *http.Request) {
-		tok, err := auth.Token(r.Context(), state, r)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusForbidden)
-			errs <- err
-			return
-		}
-		fmt.Fprintln(w, "Authed. You can close this tab.")
-		tokens <- tok
-	})
-
-	srv := &http.Server{Addr: "127.0.0.1:8888", Handler: mux}
-	go func() {
-		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			errs <- err
-		}
-	}()
-	defer srv.Shutdown(context.Background())
-
-	fmt.Println("Open this URL in a browser:")
-	fmt.Println(auth.AuthURL(state))
-
-	select {
-	case tok := <-tokens:
-		path := env("SPOTIFY_TOKEN_PATH", defaultTokenPath)
-		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
-		if err != nil {
-			return fmt.Errorf("create token cache: %w", err)
-		}
-		if err := json.NewEncoder(f).Encode(tok); err != nil {
-			_ = f.Close()
-			return fmt.Errorf("write token cache: %w", err)
-		}
-		if err := f.Close(); err != nil {
-			return fmt.Errorf("close token cache: %w", err)
-		}
-		client := sp.New(auth.Client(ctx, tok))
-		user, err := client.CurrentUser(ctx)
-		if err != nil {
-			return fmt.Errorf("verify auth: %w", err)
-		}
-		fmt.Println("authed as:", user.DisplayName)
-		return nil
-	case err := <-errs:
-		return err
-	case <-ctx.Done():
-		return ctx.Err()
-	}
 }
 
 // Devices returns the playback devices currently visible to Spotify for the

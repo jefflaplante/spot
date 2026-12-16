@@ -3,8 +3,6 @@ package spot
 import (
 	"context"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 
 	sp "github.com/zmb3/spotify/v2"
@@ -27,22 +25,6 @@ type ConnectDevice struct {
 	Playing    bool       `json:"playing"`
 	Track      *TrackView `json:"track,omitempty"`
 	PositionMS int64      `json:"position_ms,omitempty"`
-}
-
-// dataDir is the directory a plugin host gave spot for its files, "" when
-// spot runs on its own.
-func dataDir() string { return os.Getenv("CONDUIT_PLUGIN_DATA") }
-
-// tokenPath is where the OAuth token is kept: SPOTIFY_TOKEN_PATH, else the
-// plugin data directory, else the working directory.
-func tokenPath() string {
-	if p := os.Getenv("SPOTIFY_TOKEN_PATH"); p != "" {
-		return p
-	}
-	if d := dataDir(); d != "" {
-		return filepath.Join(d, defaultTokenPath)
-	}
-	return defaultTokenPath
 }
 
 // pickCover chooses the cover to show beside a track: the smallest image
