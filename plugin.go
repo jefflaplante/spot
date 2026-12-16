@@ -326,7 +326,8 @@ func PluginView(ctx context.Context, name string, stdin []byte) map[string]any {
 		if v.name != name {
 			continue
 		}
-		vc := &viewCall{args: req.Args, sheets: hasString(req.Supports, "surface.sheet.v1")}
+		vc := &viewCall{args: req.Args, sheets: hasString(req.Supports, "surface.sheet.v1"),
+			rich: hasString(req.Supports, "surface.rich.v1")}
 		vc.cfg, vc.cfgErr = LoadConfig()
 		vc.state = loadPluginState(ctx)
 		title, root := v.draw(ctx, vc)
@@ -336,6 +337,14 @@ func PluginView(ctx context.Context, name string, stdin []byte) map[string]any {
 		out := map[string]any{"ok": true, "title": title, "root": root}
 		if v.span > 0 {
 			out["span"] = v.span
+		}
+		// The header's short line and the tile's column on a wide page:
+		// a gateway that knows neither ignores them.
+		if vc.detail != "" {
+			out["detail"] = vc.detail
+		}
+		if v.column > 0 {
+			out["column"] = v.column
 		}
 		return out
 	}

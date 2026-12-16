@@ -21,6 +21,12 @@ type node = map[string]any
 type viewCall struct {
 	args   json.RawMessage
 	sheets bool // the gateway opens sheets from rows
+	// rich: the gateway takes row thumbnails, chips, icons and buttons
+	// that open sheets (its surface.rich.v1). Without it a view draws
+	// what every gateway takes.
+	rich bool
+	// detail is the short line for the tile's header, set by the draw.
+	detail string
 	cfg    Config
 	cfgErr error
 	state  *PluginState
@@ -30,17 +36,20 @@ type pluginViewDef struct {
 	name, title, desc string
 	sheet             bool
 	span              int
-	draw              func(ctx context.Context, v *viewCall) (title string, root node)
+	// column is where the tile stacks on a wide Music page: now playing
+	// over recently played, the rooms, what is next over what to play.
+	column int
+	draw   func(ctx context.Context, v *viewCall) (title string, root node)
 }
 
 var pluginViews = []pluginViewDef{
-	{name: "now", title: "Now playing", desc: "The track playing, with transport, like and volume.", span: 2, draw: viewNow},
-	{name: "now_compact", title: "Now playing", desc: "The track playing in one row, for the Home page.", draw: viewNowCompact},
-	{name: "rooms", title: "Rooms", desc: "Every room with its volume, and the other speakers in reach.", span: 2, draw: viewRooms},
-	{name: "next", title: "Up next", desc: "The queue after the track playing.", span: 2, draw: viewNext},
-	{name: "foryou", title: "For you", desc: "Daily, Fresh and the playlist drafts.", span: 2, draw: viewForYou},
-	{name: "recent", title: "Recently", desc: "What was played here lately.", span: 2, draw: viewRecent},
-	{name: "limits", title: "The agent and music", desc: "What the agent may do with the music, and what it did.", span: 2, draw: viewLimits},
+	{name: "now", title: "Now playing", desc: "The track playing, with transport, like and volume.", span: 2, column: 1, draw: viewNow},
+	{name: "now_compact", title: "Now playing", desc: "The track playing in one row, for the Home page.", column: 1, draw: viewNowCompact},
+	{name: "rooms", title: "Rooms", desc: "Every room with its volume, and the other speakers in reach.", span: 2, column: 2, draw: viewRooms},
+	{name: "next", title: "Up next", desc: "The queue after the track playing.", span: 2, column: 3, draw: viewNext},
+	{name: "foryou", title: "For you", desc: "Daily, Fresh and the playlist drafts.", span: 2, column: 3, draw: viewForYou},
+	{name: "recent", title: "Recently", desc: "What was played here lately.", span: 2, column: 1, draw: viewRecent},
+	{name: "limits", title: "The agent and music", desc: "What the agent may do with the music, and what it did.", span: 2, column: 2, draw: viewLimits},
 	{name: "rooms_sheet", title: "Rooms", desc: "Choose the rooms that play, or move the music.", sheet: true, draw: viewRoomsSheet},
 	{name: "draft", title: "Draft", desc: "One playlist draft and its tracks.", sheet: true, draw: viewDraft},
 }
@@ -125,6 +134,51 @@ func slug(name string) string {
 		s = s[:40]
 	}
 	return s
+}
+
+// chip is a small boxed label; a plain label where chips are not drawn.
+func (v *viewCall) chip(value, tone string) node {
+	if !v.rich {
+		return text(value, "style", "label", "tone", tone)
+	}
+	return text(strings.ToUpper(value), "style", "chip", "tone", tone)
+}
+
+// chips is a row of chips for names, the first few and a count of the
+// rest: a row does not wrap.
+func (v *viewCall) chips(names []string, tone string) node {
+	if !v.rich {
+		return text(strings.Join(names, " · "), "style", "label", "tone", tone)
+	}
+	const show = 3
+	var kids []node
+	for i, n := range names {
+		if i == show && len(names) > show+1 {
+			kids = append(kids, v.chip(fmt.Sprintf("+%d", len(names)-show), tone))
+			break
+		}
+		kids = append(kids, v.chip(n, tone))
+	}
+	return stack("h", 6, kids...)
+}
+
+// thumb gives a row its cover, where rows can have one.
+func (v *viewCall) thumb(it node, t *TrackView) {
+	if !v.rich || t == nil || t.ImageURL == "" {
+		return
+	}
+	alt := "Cover of " + t.Album
+	if t.Album == "" {
+		alt = "Cover of " + t.Title
+	}
+	it["image"] = node{"url": t.ImageURL, "alt": alt}
+}
+
+func countWord(n int, one string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return fmt.Sprintf("%d %ss", n, one)
 }
 
 func cover(t *TrackView, side int) node {
@@ -222,7 +276,12 @@ func viewNow(ctx context.Context, v *viewCall) (string, node) {
 	if sub != "" {
 		kids = append(kids, text(sub, "tone", "muted"))
 	}
-	kids = append(kids, text(strings.Join(where, " · "), "style", "label", "tone", "accent"))
+	kids = append(kids, v.chips(where, "accent"))
+	if g != nil {
+		v.detail = countWord(len(where), "room")
+	} else {
+		v.detail = deviceKind(d)
+	}
 	if g != nil && source == "" {
 		if src := sourceFor(ctx, g.Coordinator, t.ID); src != nil && src.Label != "" {
 			line := "From “" + src.Label + "”"
@@ -398,6 +457,7 @@ func viewRooms(ctx context.Context, v *viewCall) (string, node) {
 	}
 	var kids []node
 	first := true
+	speakers := 0
 	for gi := range h.Groups {
 		g := &h.Groups[gi]
 		for ri := range g.Rooms {
@@ -406,7 +466,8 @@ func viewRooms(ctx context.Context, v *viewCall) (string, node) {
 				kids = append(kids, node{"type": "divider"})
 			}
 			first = false
-			title := r.Name
+			speakers++
+			title, with := r.Name, ""
 			if len(g.Rooms) > 1 {
 				var others []string
 				for _, o := range g.Rooms {
@@ -414,7 +475,7 @@ func viewRooms(ctx context.Context, v *viewCall) (string, node) {
 						others = append(others, o.Name)
 					}
 				}
-				title += " · with " + strings.Join(others, ", ")
+				with = "· with " + strings.Join(others, ", ")
 			}
 			what := groupLine(g)
 			tone := "muted"
@@ -426,7 +487,28 @@ func viewRooms(ctx context.Context, v *viewCall) (string, node) {
 				label += ", muted"
 				what += " · muted"
 			}
-			head := stack("h", 8, text(title, "weight", "medium", "grow", 1), stateLabel(g.State))
+			var head node
+			if v.rich {
+				// A speaker, the room, and who it plays with in the accent.
+				name := text(title, "weight", "medium")
+				var also node
+				if with != "" {
+					also = text(with, "style", "caption", "tone", "accent", "grow", 1)
+				} else {
+					name["grow"] = 1
+				}
+				icon := "speaker"
+				if r.Muted {
+					icon = "speaker-mute"
+				}
+				head = stack("h", 8, node{"type": "icon", "name": icon, "size": "s", "tone": tone}, name, also, stateLabel(g.State))
+				head["align"] = "center"
+			} else {
+				if with != "" {
+					title += " " + with
+				}
+				head = stack("h", 8, text(title, "weight", "medium", "grow", 1), stateLabel(g.State))
+			}
 			kids = append(kids, stack("v", 2, head,
 				text(what, "style", "caption", "tone", "muted"),
 				node{"type": "slider", "id": "vol-" + slug(r.Name), "label": label, "value": clampInt(r.Volume, 0, 100),
@@ -434,7 +516,15 @@ func viewRooms(ctx context.Context, v *viewCall) (string, node) {
 					"plugin": node{"tool": "volume", "args": node{"room": r.Name, "level": "{{input.value}}"}}}))
 		}
 	}
-	if v.sheets {
+	v.detail = countWord(speakers, "speaker")
+	if v.sheets && v.rich {
+		row := stack("h", 10,
+			node{"type": "action", "action_id": "move", "label": "Move music…", "icon": "move", "tone": "accent", "grow": 1,
+				"sheet": node{"view": "rooms_sheet", "args": node{"mode": "move"}}},
+			node{"type": "action", "action_id": "group", "label": "Group…", "icon": "group", "grow": 1,
+				"sheet": node{"view": "rooms_sheet", "args": node{"mode": "group"}}})
+		kids = append(kids, row)
+	} else if v.sheets {
 		kids = append(kids, node{"type": "list", "id": "arrange", "items": []node{
 			{"id": "move", "title": "Move music…", "subtitle": "To other rooms, or to a phone or computer",
 				"sheet": node{"view": "rooms_sheet", "args": node{"mode": "move"}}},
@@ -471,7 +561,6 @@ func viewRooms(ctx context.Context, v *viewCall) (string, node) {
 	if len(h.Connect) == 0 {
 		kids = append(kids, text("None in reach.", "tone", "muted"))
 	}
-	kids = append(kids, text(connectNote, "style", "caption", "tone", "muted"))
 	return "", stack("v", 8, kids...)
 }
 
@@ -559,7 +648,7 @@ func viewNext(ctx context.Context, v *viewCall) (string, node) {
 	q := st.Queue
 	if g == nil || q == nil || q.Position < 1 || q.Position >= len(q.Tracks) {
 		if g != nil && g.Source == "" && len(st.ConnectQueue) > 0 {
-			return "", spotifyQueue(st)
+			return "", v.spotifyQueue(st)
 		}
 		return "", node{"type": "list", "id": "queue", "empty": "Nothing queued.", "items": []node{}}
 	}
@@ -594,6 +683,7 @@ func viewNext(ctx context.Context, v *viewCall) (string, node) {
 		if t.DurationMS > 0 {
 			it["meta"] = clockMS(t.DurationMS)
 		}
+		v.thumb(it, t)
 		if t.ID != "" {
 			it["ref"] = strconv.Itoa(i+1) + ":" + t.ID
 		} else {
@@ -609,6 +699,10 @@ func viewNext(ctx context.Context, v *viewCall) (string, node) {
 		items = append(items, it)
 	}
 	room := g.Coordinator
+	v.detail = room
+	if len(g.Rooms) > 1 {
+		v.detail = room + " group"
+	}
 	list := node{"type": "list", "id": "queue", "empty": "Nothing queued.", "max_rows": show, "items": items,
 		"actions": []node{
 			{"id": "remove", "label": "Remove", "icon": "trash", "tone": "crit", "effect": "remove",
@@ -635,7 +729,7 @@ func viewNext(ctx context.Context, v *viewCall) (string, node) {
 // spotifyQueue draws Spotify's own queue, for a room the Spotify app is
 // driving. The rows can be read and nothing else: the queue is Spotify's
 // to change, so they carry no ref and no swipe actions.
-func spotifyQueue(st *PluginState) node {
+func (v *viewCall) spotifyQueue(st *PluginState) node {
 	var items []node
 	seen := map[string]bool{}
 	var left int64
@@ -658,8 +752,10 @@ func spotifyQueue(st *PluginState) node {
 		if t.DurationMS > 0 {
 			it["meta"] = clockMS(t.DurationMS)
 		}
+		v.thumb(it, t)
 		items = append(items, it)
 	}
+	v.detail = "Spotify's queue"
 	list := node{"type": "list", "id": "queue", "empty": "Nothing queued.", "max_rows": connectQueueMax, "items": items}
 	note := "Spotify's queue"
 	if st.ConnectQueueDevice != "" {
@@ -692,6 +788,12 @@ func viewForYou(ctx context.Context, v *viewCall) (string, node) {
 		caption := fmt.Sprintf("%s %s · %d tracks", madeWord, b.BuiltAt.Local().Format("Mon 3:04 PM"), len(b.Tracks))
 		if b.Note != "" {
 			caption = fmt.Sprintf("%s · %d tracks", b.Note, len(b.Tracks))
+		} else if v.rich {
+			// When it was made is in the tile's header.
+			caption = countWord(len(b.Tracks), "track")
+			if v.detail == "" {
+				v.detail = madeWord + " " + b.BuiltAt.Local().Format("Mon 3:04 PM")
+			}
 		}
 		var img node
 		for i := range b.Tracks {
@@ -712,10 +814,36 @@ func viewForYou(ctx context.Context, v *viewCall) (string, node) {
 	if why := ListsFailure(ctx); why != "" {
 		kids = append(kids, text("Could not make today's lists: "+why, "tone", "warn"))
 	}
+	drafts, _ := ListDrafts(ctx)
+	if v.rich && v.sheets {
+		// Every draft is a card beside Daily and Fresh: its first cover,
+		// its name, and buttons to play it and to open it.
+		for i, d := range drafts {
+			if i == 12 {
+				break
+			}
+			ref := strconv.FormatInt(d.ID, 10)
+			var img node
+			for j := range d.Tracks {
+				if d.Tracks[j].ImageURL != "" {
+					img = node{"type": "image", "url": d.Tracks[j].ImageURL, "alt": "Cover of " + d.Name, "fit": "cover"}
+					break
+				}
+			}
+			row := stack("h", 8,
+				button("play-d"+ref, "Play", "play", node{"draft": ref, "replace": true}, "icon", "play", "grow", 1),
+				node{"type": "action", "action_id": "open-d" + ref, "label": "Open…", "grow": 1,
+					"sheet": node{"view": "draft", "args": node{"id": d.ID}}})
+			cards = append(cards, stack("v", 4, img,
+				text(d.Name, "weight", "medium"),
+				text("Draft · "+countWord(len(d.Tracks), "track"), "style", "caption", "tone", "muted"),
+				row))
+		}
+		drafts = nil
+	}
 	if len(cards) > 0 {
 		kids = append(kids, node{"type": "grid", "columns": 2, "gap": 12, "children": cards})
 	}
-	drafts, _ := ListDrafts(ctx)
 	if len(drafts) > 0 {
 		var items []node
 		for i, d := range drafts {
@@ -845,6 +973,7 @@ func viewRecent(ctx context.Context, v *viewCall) (string, node) {
 	}
 	verdicts, _ := dailyFeedbackVerdicts(ctx, ids)
 
+	v.detail = "From spot's history"
 	items := []node{}
 	for _, r := range order {
 		t := r.first.Track
@@ -931,7 +1060,6 @@ func viewLimits(ctx context.Context, v *viewCall) (string, node) {
 		}
 		kids = append(kids, node{"type": "timeline", "events": events})
 	}
-	kids = append(kids, text("Taps on this page are never limited.", "style", "caption", "tone", "muted"))
 	return title, stack("v", 10, kids...)
 }
 

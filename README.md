@@ -1043,7 +1043,13 @@ drafts are in `spot.db`).
   and `limits` are tiles; `rooms_sheet` (group rooms, move the music) and
   `draft` open from rows. They use the gateway's media controls: sliders
   for volume, a playhead the client moves itself, round transport
-  buttons, covers by URL.
+  buttons, covers by URL. On a gateway that lists `surface.rich.v1` in
+  the view request they also use a line in each tile's header ("2
+  rooms", "Kitchen group"), room chips, a speaker beside each room,
+  cover thumbnails on queue rows, "Move music…" and "Group…" as buttons,
+  and a card for every draft; on an older gateway the same things are
+  labels and list rows. Each tile names its column for a wide page: now
+  playing over recently played, the rooms, what is next over For you.
 - **The timer.** `tick` reads the rooms and reports only the tiles that
   changed. It asks to be called again a second after the track ends, at
   most 15 seconds later while something plays, and every two minutes when

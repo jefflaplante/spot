@@ -42,7 +42,18 @@ func mustRefuse(t *testing.T, res PluginResult, word string) {
 // view draws a view and returns it as JSON text, after checking its shape.
 func view(t *testing.T, name string, args any) string {
 	t.Helper()
-	req := map[string]any{"protocol": 1, "view": name, "supports": []string{"surface.sheet.v1"}}
+	return viewWith(t, name, args, "surface.sheet.v1")
+}
+
+// viewRich is view as a gateway with surface.rich.v1 asks for it.
+func viewRich(t *testing.T, name string, args any) string {
+	t.Helper()
+	return viewWith(t, name, args, "surface.sheet.v1", "surface.rich.v1")
+}
+
+func viewWith(t *testing.T, name string, args any, supports ...string) string {
+	t.Helper()
+	req := map[string]any{"protocol": 1, "view": name, "supports": supports}
 	if args != nil {
 		req["args"] = args
 	}
@@ -136,9 +147,19 @@ func checkNode(t *testing.T, where string, n map[string]any, ids map[string]bool
 		if !found {
 			t.Errorf("%s: slider %v passes no value", where, n["id"])
 		}
+	case "icon":
+		need("name")
 	case "action":
-		need("action_id", "label", "plugin")
+		need("action_id", "label")
 		unique(n["action_id"].(string))
+		if sheet, ok := n["sheet"].(map[string]any); ok {
+			// A button that opens a sheet does only that.
+			if _, both := n["plugin"]; both || sheet["view"] == nil || n["form"] != nil {
+				t.Errorf("%s: sheet button %v", where, n)
+			}
+			break
+		}
+		need("plugin")
 		_, hasForm := n["form"]
 		for k, v := range n["plugin"].(map[string]any)["args"].(map[string]any) {
 			switch x := v.(type) {
@@ -561,7 +582,7 @@ func TestTilesAndSheetsDrawWhatPlays(t *testing.T) {
 		t.Errorf("up next lacks the reason: %s", next)
 	}
 	rooms := view(t, "rooms", nil)
-	for _, want := range []string{"vol-kitchen", "vol-study", "Other speakers", "rooms_sheet", "active recently"} {
+	for _, want := range []string{"vol-kitchen", "vol-study", "Other speakers", "rooms_sheet", `"id":"arrange"`, `"detail":"4 speakers"`, `"column":2`} {
 		if !strings.Contains(rooms, want) {
 			t.Errorf("rooms lacks %s", want)
 		}
@@ -583,6 +604,41 @@ func TestTilesAndSheetsDrawWhatPlays(t *testing.T) {
 	}
 	view(t, "foryou", nil)
 	view(t, "now_compact", nil)
+	for _, gone := range []string{`"chip"`, `"image":{`, `"type":"icon"`, `"action_id":"move"`} {
+		for _, name := range tileViews {
+			if s := view(t, name, nil); strings.Contains(s, gone) {
+				t.Errorf("%s has %s for a gateway that did not say it takes it", name, gone)
+			}
+		}
+	}
+
+	// A gateway with surface.rich.v1 is given the page as designed.
+	mustOK(t, call(t, "rooms_set", "tap", false, map[string]any{"toggle": "Den", "from": "Kitchen"}))
+	rich := map[string][]string{
+		"now": {`"detail":"2 rooms"`, `"column":1`, `"style":"chip"`, `"value":"KITCHEN"`, `"value":"DEN"`},
+		"rooms": {`"detail":"4 speakers"`, `"type":"icon"`, `"name":"speaker"`, `"value":"· with Den"`,
+			`"action_id":"move"`, `"label":"Move music…"`, `"action_id":"group"`, `"label":"Group…"`,
+			`"sheet":{"args":{"mode":"group"},"view":"rooms_sheet"}`},
+		"next":   {`"detail":"Kitchen group"`, `"column":3`, `"image":{"alt":"Cover of `},
+		"foryou": {`"column":3`, `"action_id":"open-d1"`, `"sheet":{"args":{"id":1},"view":"draft"}`, `"action_id":"play-d1"`, "Draft · 3 tracks"},
+		"recent": {`"detail":"From spot's history"`, `"column":1`},
+		"limits": {`"column":2`},
+	}
+	for name, wants := range rich {
+		s := viewRich(t, name, nil)
+		for _, want := range wants {
+			if !strings.Contains(s, want) {
+				t.Errorf("rich %s lacks %s: %s", name, want, s)
+			}
+		}
+	}
+	if s := viewRich(t, "rooms", nil); strings.Contains(s, `"id":"arrange"`) || strings.Contains(s, "active recently") {
+		t.Errorf("rich rooms still has the rows or the note: %s", s)
+	}
+	if s := viewRich(t, "foryou", nil); strings.Contains(s, `"id":"drafts"`) {
+		t.Errorf("rich for you lists the drafts as rows as well: %s", s)
+	}
+	mustOK(t, call(t, "rooms_set", "tap", false, map[string]any{"toggle": "Den", "from": "Kitchen"}))
 
 	// The sheets' buttons do what they say.
 	mustOK(t, call(t, "rooms_set", "tap", false, map[string]any{"toggle": "Den", "from": "Kitchen"}))
