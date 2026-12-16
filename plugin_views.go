@@ -995,6 +995,8 @@ func viewRecent(ctx context.Context, v *viewCall) (string, node) {
 		}
 		if neverAgain(verdicts[t.TrackID]) {
 			it["badge"] = "NEVER"
+			// The mark stands out from the row, as on the design.
+			it["tone"] = "warn"
 		}
 		items = append(items, it)
 	}
