@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"encoding/xml"
 	"fmt"
+	"hash/fnv"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -30,6 +32,9 @@ type Sonos struct {
 	// its track ids. A container not listed is refused, as a speaker
 	// refuses one it cannot resolve.
 	Containers map[string][]string
+	// Repeat starts a queue again when it ends, for a demo that should not
+	// fall silent.
+	Repeat bool
 	// KeepMetadata makes the queue listing return the titles it was
 	// given. A real speaker drops them for Spotify tracks, the default.
 	KeepMetadata bool
@@ -40,6 +45,10 @@ type Sonos struct {
 type queueItem struct {
 	uri  string
 	meta string
+	// length is the item's own length, for one that is not a catalog
+	// track; stream marks something with no end (a station, the TV).
+	length time.Duration
+	stream bool
 }
 
 type speaker struct {
@@ -59,6 +68,14 @@ type speaker struct {
 	pos     time.Duration
 	since   time.Time // when pos was last true while playing
 	shuffle bool
+
+	// mediaMeta is what GetMediaInfo gives as CurrentURIMetaData: the
+	// station's name, for a radio stream.
+	mediaMeta string
+	// connect is set while the Spotify app drives this speaker: what
+	// plays is then whatever that player says, under the device name.
+	connect       *Spotify
+	connectDevice string
 }
 
 // NewSonos starts a household with one standalone room per name.
@@ -140,7 +157,106 @@ func (h *Sonos) Start(room string, trackIDs ...string) {
 	}
 	c.uri = "x-rincon-queue:" + c.uuid + "#0"
 	c.single = nil
+	c.connect, c.connectDevice, c.mediaMeta = nil, "", ""
 	c.idx, c.pos, c.state, c.since = 0, 0, "PLAYING", h.clock.Now()
+}
+
+// DIDL is the metadata a speaker reports for a track: title, artist, album
+// and a picture address (often a path on the speaker, "/getaa?...").
+func DIDL(title, artist, album, art string) string {
+	var b strings.Builder
+	b.WriteString(`<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" xmlns:r="urn:schemas-rinconnetworks-com:metadata-1-0/" xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/"><item id="-1" parentID="-1" restricted="true">`)
+	fmt.Fprintf(&b, `<dc:title>%s</dc:title>`, esc(title))
+	if artist != "" {
+		fmt.Fprintf(&b, `<dc:creator>%s</dc:creator>`, esc(artist))
+	}
+	if album != "" {
+		fmt.Fprintf(&b, `<upnp:album>%s</upnp:album>`, esc(album))
+	}
+	if art != "" {
+		fmt.Fprintf(&b, `<upnp:albumArtURI>%s</upnp:albumArtURI>`, esc(art))
+	}
+	b.WriteString(`<upnp:class>object.item.audioItem.musicTrack</upnp:class></item></DIDL-Lite>`)
+	return b.String()
+}
+
+// load puts one item on a room's coordinator, outside its queue, playing.
+func (h *Sonos) load(room string, it queueItem, mediaMeta string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	c := h.find(room).coord
+	c.connect, c.connectDevice = nil, ""
+	c.uri, c.single, c.mediaMeta = it.uri, &it, mediaMeta
+	c.idx, c.pos, c.state, c.since = 0, 0, "PLAYING", h.clock.Now()
+}
+
+// PlayOther plays a track that was started in another app: the speaker
+// knows its names and a picture, but the address is not a Spotify track's,
+// so there is no id. art may be a path on the speaker ("/getaa?...").
+func (h *Sonos) PlayOther(room, uri, title, artist, album, art string, length time.Duration) {
+	h.load(room, queueItem{uri: uri, meta: DIDL(title, artist, album, art), length: length}, "")
+}
+
+// PlayTV puts a room on its television input.
+func (h *Sonos) PlayTV(room string) {
+	h.mu.Lock()
+	id := h.find(room).coord.uuid
+	h.mu.Unlock()
+	h.load(room, queueItem{uri: "x-sonos-htastream:" + id + ":spdif", stream: true}, "")
+}
+
+// PlayLineIn puts a room on its line-in.
+func (h *Sonos) PlayLineIn(room string) {
+	h.mu.Lock()
+	id := h.find(room).coord.uuid
+	h.mu.Unlock()
+	h.load(room, queueItem{uri: "x-rincon-stream:" + id, stream: true}, "")
+}
+
+// PlayRadio puts a room on a radio stream. station is the name the
+// speaker reports for it; "" for a stream it cannot name.
+func (h *Sonos) PlayRadio(room, station string) {
+	uri := "x-sonosapi-stream:s00000?sid=254&flags=8224&sn=0"
+	meta := ""
+	if station != "" {
+		meta = DIDL(station, "", "", "")
+	}
+	// What a speaker reports as the "track" of a station is the stream.
+	h.load(room, queueItem{uri: uri, meta: DIDL("stream.mp3", "", "", ""), stream: true}, meta)
+}
+
+// PlayConnect makes a room play whatever the fake Spotify's player plays
+// on the device named like the room, as when the room is picked in the
+// Spotify app: the speaker's own queue is not used, and its transport
+// buttons are passed on to Spotify.
+func (h *Sonos) PlayConnect(room string, api *Spotify) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	c := h.find(room).coord
+	c.connect, c.connectDevice = api, c.name
+	c.mediaMeta = ""
+	h.followConnect(c)
+}
+
+// followConnect brings a speaker driven by the Spotify app in line with
+// the player.
+func (h *Sonos) followConnect(c *speaker) {
+	t, artist, album, pos, playing, ok := c.connect.connectState(c.connectDevice)
+	if !ok {
+		c.uri, c.single, c.state, c.pos = "", nil, "STOPPED", 0
+		return
+	}
+	sum := fnv.New64a()
+	_, _ = sum.Write([]byte(t.ID))
+	uri := fmt.Sprintf("x-sonos-vli:%s:2,spotify:%016x", c.uuid, sum.Sum64())
+	c.uri = uri
+	c.single = &queueItem{uri: uri, length: t.Length,
+		meta: DIDL(t.Name, artist, album, "/getaa?s=1&u="+url.QueryEscape(uri))}
+	c.pos, c.since = pos, h.clock.Now()
+	c.state = "PAUSED_PLAYBACK"
+	if playing {
+		c.state = "PLAYING"
+	}
 }
 
 // Join puts rooms into the group of another room.
@@ -259,6 +375,9 @@ func (s *speaker) current() *queueItem {
 }
 
 func (h *Sonos) length(it *queueItem) time.Duration {
+	if it.length > 0 {
+		return it.length
+	}
 	if h.TrackLength != nil {
 		if d := h.TrackLength(TrackIDOf(it.uri)); d > 0 {
 			return d
@@ -269,6 +388,10 @@ func (h *Sonos) length(it *queueItem) time.Duration {
 
 // settle moves a playing coordinator to where the clock says it is.
 func (h *Sonos) settle(c *speaker) {
+	if c.connect != nil {
+		h.followConnect(c)
+		return
+	}
 	if c.state != "PLAYING" {
 		return
 	}
@@ -281,16 +404,25 @@ func (h *Sonos) settle(c *speaker) {
 			c.state, c.pos = "STOPPED", 0
 			return
 		}
+		if it.stream {
+			return // no end
+		}
 		d := h.length(it)
 		if c.pos < d {
 			return
 		}
 		c.pos -= d
-		if c.single != nil || c.idx+1 >= len(c.queue) {
+		switch {
+		case h.Repeat && c.single != nil:
+			// The same track again.
+		case h.Repeat && len(c.queue) > 0:
+			c.idx = (c.idx + 1) % len(c.queue)
+		case c.single != nil || c.idx+1 >= len(c.queue):
 			c.state, c.pos, c.idx = "STOPPED", 0, 0
 			return
+		default:
+			c.idx++
 		}
-		c.idx++
 	}
 }
 
@@ -309,6 +441,8 @@ func (h *Sonos) moveTransport(from, to *speaker) {
 	h.settle(from)
 	to.queue, to.single, to.idx, to.state, to.pos, to.since, to.shuffle =
 		from.queue, from.single, from.idx, from.state, from.pos, from.since, from.shuffle
+	to.mediaMeta, to.connect, to.connectDevice = from.mediaMeta, from.connect, from.connectDevice
+	from.mediaMeta, from.connect, from.connectDevice = "", nil, ""
 	if strings.HasPrefix(from.uri, "x-rincon-queue:") {
 		to.uri = "x-rincon-queue:" + to.uuid + "#0"
 	} else {
@@ -365,6 +499,12 @@ type soapFault struct {
 }
 
 func (h *Sonos) serve(s *speaker, w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet && r.URL.Path == "/getaa" {
+		// The picture a speaker serves for what it plays.
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(tilePNG(r.URL.Query().Get("u")))
+		return
+	}
 	body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 	action := strings.Trim(r.Header.Get("SOAPAction"), `"`)
 	urn, name, ok := strings.Cut(action, "#")
@@ -613,7 +753,11 @@ func (h *Sonos) transport(s *speaker, name string, a map[string]string) ([]strin
 	case "GetTransportInfo":
 		return []string{"CurrentTransportState", s.state, "CurrentTransportStatus", "OK", "CurrentSpeed", "1"}, nil
 	case "GetMediaInfo":
-		return []string{"NrTracks", strconv.Itoa(len(s.queue)), "CurrentURI", s.uri, "CurrentURIMetaData", ""}, nil
+		meta := ""
+		if s.single != nil {
+			meta = s.mediaMeta
+		}
+		return []string{"NrTracks", strconv.Itoa(len(s.queue)), "CurrentURI", s.uri, "CurrentURIMetaData", meta}, nil
 	case "GetPositionInfo":
 		it := s.current()
 		if it == nil {
@@ -622,6 +766,9 @@ func (h *Sonos) transport(s *speaker, name string, a map[string]string) ([]strin
 		track := 1
 		if s.single == nil {
 			track = s.idx + 1
+		}
+		if it.stream {
+			return []string{"Track", "1", "TrackDuration", "0:00:00", "TrackMetaData", it.meta, "TrackURI", it.uri, "RelTime", "0:00:00"}, nil
 		}
 		return []string{"Track", strconv.Itoa(track), "TrackDuration", sonosTime(h.length(it)),
 			"TrackMetaData", it.meta, "TrackURI", it.uri, "RelTime", sonosTime(s.pos)}, nil
@@ -635,10 +782,24 @@ func (h *Sonos) transport(s *speaker, name string, a map[string]string) ([]strin
 		default:
 			return nil, &soapFault{714, "Illegal MIME-Type"}
 		}
+		// Loading something else takes the speaker back from the Spotify
+		// app and off any station.
+		s.connect, s.connectDevice, s.mediaMeta = nil, "", ""
 		if s.state == "PLAYING" {
 			s.since = h.clock.Now()
 		}
 		return nil, nil
+	case "Play", "Pause", "Stop", "Next", "Previous":
+		if s.connect == nil {
+			break
+		}
+		if !s.connect.connectCommand(s.connectDevice, strings.ToLower(name)) {
+			return nil, &soapFault{701, "Transition not available"}
+		}
+		h.followConnect(s)
+		return nil, nil
+	}
+	switch name {
 	case "Play":
 		if s.current() == nil {
 			return nil, &soapFault{701, "Transition not available"}

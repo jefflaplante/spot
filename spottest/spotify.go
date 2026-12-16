@@ -323,6 +323,53 @@ func (s *Spotify) PlayerQueue() []string {
 	return append([]string(nil), s.queue[min(s.idx, len(s.queue)):]...)
 }
 
+// connectState is what a speaker picked in the Spotify app would play:
+// the player's track, position and state while the device of that name is
+// the active one. ok is false when another device is active, or none.
+func (s *Spotify) connectState(device string) (t *Track, artist, album string, pos time.Duration, playing, ok bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.settle()
+	d := s.activeDevice()
+	if d == nil || d.Name != device || s.idx >= len(s.queue) {
+		return nil, "", "", 0, false, false
+	}
+	t = s.tracks[s.queue[s.idx]]
+	return t, s.artists[t.ArtistID].Name, s.albums[t.AlbumID].Name, s.pos, s.playing, true
+}
+
+// connectCommand is a speaker's own button, passed on to the player the
+// way a speaker driven by the Spotify app passes it on.
+func (s *Spotify) connectCommand(device, cmd string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.settle()
+	d := s.activeDevice()
+	if d == nil || d.Name != device {
+		return false
+	}
+	switch cmd {
+	case "play":
+		if s.idx >= len(s.queue) {
+			return false
+		}
+		s.playing, s.since = true, s.clock.Now()
+	case "pause", "stop":
+		s.playing = false
+	case "next":
+		if s.idx+1 >= len(s.queue) {
+			return false
+		}
+		s.idx, s.pos, s.since = s.idx+1, 0, s.clock.Now()
+	case "previous":
+		if s.idx == 0 {
+			return false
+		}
+		s.idx, s.pos, s.since = s.idx-1, 0, s.clock.Now()
+	}
+	return true
+}
+
 // Playlists lists the user's playlists; PlaylistByName finds one.
 func (s *Spotify) Playlists() []Playlist {
 	s.mu.Lock()
@@ -596,6 +643,12 @@ func (s *Spotify) serveToken(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Spotify) serveImage(w http.ResponseWriter, id string) {
+	w.Header().Set("Content-Type", "image/png")
+	_, _ = w.Write(tilePNG(id))
+}
+
+// tilePNG draws a small checked picture whose colour follows the id.
+func tilePNG(id string) []byte {
 	h := fnv.New32a()
 	_, _ = h.Write([]byte(id))
 	v := h.Sum32()
@@ -612,8 +665,7 @@ func (s *Spotify) serveImage(w http.ResponseWriter, id string) {
 	}
 	var b bytes.Buffer
 	_ = png.Encode(&b, img)
-	w.Header().Set("Content-Type", "image/png")
-	_, _ = w.Write(b.Bytes())
+	return b.Bytes()
 }
 
 func (s *Spotify) fail(kind string) (int, bool) {
