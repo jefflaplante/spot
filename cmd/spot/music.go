@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"strconv"
 	"strings"
@@ -15,6 +16,34 @@ import (
 
 // Rooms, grouping, hand-off, whole playlists and albums, drafts and the
 // agent's limits. A person at the command line is never limited.
+
+// conduitCmd is spot as a plugin of a Conduit gateway: one JSON document
+// in on stdin, one out on stdout.
+func conduitCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:    "conduit <manifest|call|view> [name]",
+		Short:  "Speak the Conduit plugin protocol (for the gateway, not for people)",
+		Args:   cobra.RangeArgs(1, 2),
+		Hidden: true,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			var stdin []byte
+			if args[0] != "manifest" {
+				if st, err := os.Stdin.Stat(); err == nil && st.Mode()&os.ModeCharDevice == 0 {
+					b, err := io.ReadAll(io.LimitReader(os.Stdin, 1<<20))
+					if err != nil {
+						return err
+					}
+					stdin = b
+				}
+			}
+			name := ""
+			if len(args) > 1 {
+				name = args[1]
+			}
+			return spot.RunPlugin(cmd.Context(), args[0], name, stdin, os.Stdout)
+		},
+	}
+}
 
 func splitList(s string) []string {
 	var out []string
@@ -72,6 +101,7 @@ func onOff(args []string, at int, def bool) (bool, error) {
 }
 
 func addMusicCommands(root, playlistCmd *cobra.Command) {
+	root.AddCommand(conduitCmd())
 	// ---- rooms ----
 	roomsCmd := &cobra.Command{
 		Use:   "rooms",

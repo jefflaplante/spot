@@ -32,6 +32,8 @@ type Config struct {
 	// DefaultRoom is where music starts when no room is named and
 	// nothing is playing.
 	DefaultRoom string `json:"default_room,omitempty"`
+	// AgentName is what the tiles call the agent; "The agent" when empty.
+	AgentName string `json:"agent_name,omitempty"`
 }
 
 // AgentLimits bound the agent.

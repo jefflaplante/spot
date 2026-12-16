@@ -928,6 +928,60 @@ file the values above hold. A file that cannot be read lifts nothing: the
 agent is then refused everything the limits cover. `spot limits` shows the
 limits and what the agent did, was capped at, or was refused.
 
+## As a Conduit plugin
+
+spot is also a plugin of a [Conduit](https://github.com/jefflaplante/conduit)
+gateway (plugin protocol 1): `spot conduit manifest|call|view`. The agent
+gets spot's commands as tools, and the gateway draws a Music page from
+spot's views.
+
+```json
+{
+  "name": "spot",
+  "path": "~/.local/bin/spot",
+  "private_data": true,
+  "env": {"SPOTIFY_ID": "${SPOTIFY_ID}", "SPOTIFY_SECRET": "${SPOTIFY_SECRET}"},
+  "timeout_seconds": 60,
+  "tiles": ["now_compact", "now", "rooms", "next", "foryou", "recent", "limits"],
+  "page": "Music",
+  "home_tiles": ["now_compact"],
+  "tick": {"tool": "tick", "every_seconds": 120}
+}
+```
+
+With `private_data` the gateway gives spot a directory of its own, and
+spot keeps its token (`.spotify-cache`), `spot.db` and `config.json`
+there. Copy an existing token in, or run `spot auth` with
+`CONDUIT_PLUGIN_DATA` set to that directory.
+
+- **Tools.** Reads: `now`, `rooms`, `search`, `history`, `stats`, `top`,
+  `recent`, `playlists`, `mix`, `daily`, `fresh`, `deeper`, `rabbithole`.
+  Writes: `play`, `transport`, `volume`, `rooms_set`, `rooms_move`,
+  `queue`, `feedback`, `mark`, `like`, `draft`, `playlist`, and `tick` for
+  the gateway's timer.
+- **Limits.** Every write tool reads who is calling from the call's
+  context. The agent and the timer are held to the limits above; a tap on
+  a tile and `conduit plugins call` are a person's own hand and are not.
+  So the agent cannot start music outside a conversation with the owner,
+  cannot raise the volume past the cap or in quiet hours, and cannot
+  delete a playlist without the owner's yes, whatever its prompt says.
+- **Views.** `now`, `now_compact`, `rooms`, `next`, `foryou`, `recent`
+  and `limits` are tiles; `rooms_sheet` (group rooms, move the music) and
+  `draft` open from rows. They use the gateway's media controls: sliders
+  for volume, a playhead the client moves itself, round transport
+  buttons, covers by URL.
+- **The timer.** `tick` reads the rooms and reports only the tiles that
+  changed. It asks to be called again a second after the track ends, at
+  most 15 seconds later while something plays, and every two minutes when
+  the house is quiet. Once a day, after six in the morning, it rebuilds
+  Daily and Fresh for the For you tile.
+- **No network in a view.** A view draws from what the last write call or
+  timer round saved, so the gateway can draw one at any time. Only the
+  first drawing after an install reads the rooms itself.
+
+`agent_name` in the config file is what the tiles call the agent
+("Loudest Jules may set"); without it they say "the agent".
+
 ## Tests and the fake household
 
 `go test -race ./...` never touches a real speaker, the real Spotify API,

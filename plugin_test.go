@@ -1,0 +1,551 @@
+package spot
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"strings"
+	"testing"
+	"time"
+)
+
+// call runs one tool as the gateway would.
+func call(t *testing.T, tool, origin string, interactive bool, args any) PluginResult {
+	t.Helper()
+	req := map[string]any{"protocol": 1, "tool": tool, "args": args,
+		"context": map[string]any{"origin": origin, "principal": "owner", "interactive": interactive}}
+	b, err := json.Marshal(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return PluginCall(ctxT(t), tool, b)
+}
+
+func mustOK(t *testing.T, res PluginResult) PluginResult {
+	t.Helper()
+	if !res.OK {
+		t.Fatalf("call failed: %s", res.Error)
+	}
+	return res
+}
+
+func mustRefuse(t *testing.T, res PluginResult, word string) {
+	t.Helper()
+	if res.OK {
+		t.Fatalf("call was allowed: %s", res.Content)
+	}
+	if !strings.Contains(res.Error, word) {
+		t.Fatalf("refusal %q does not mention %q", res.Error, word)
+	}
+}
+
+// view draws a view and returns it as JSON text, after checking its shape.
+func view(t *testing.T, name string, args any) string {
+	t.Helper()
+	req := map[string]any{"protocol": 1, "view": name, "supports": []string{"surface.sheet.v1"}}
+	if args != nil {
+		req["args"] = args
+	}
+	b, _ := json.Marshal(req)
+	doc := PluginView(ctxT(t), name, b)
+	if doc["ok"] != true {
+		t.Fatalf("view %s: %v", name, doc["error"])
+	}
+	out, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var back struct {
+		Root map[string]any `json:"root"`
+	}
+	if err := json.Unmarshal(out, &back); err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]bool{}
+	checkNode(t, name, back.Root, ids)
+	return string(out)
+}
+
+// checkNode holds a scene to the rules the gateway checks that are easy
+// to break here: known node types, required properties, unique ids, and
+// the shape of a slider's and a button's call.
+func checkNode(t *testing.T, where string, n map[string]any, ids map[string]bool) {
+	t.Helper()
+	typ, _ := n["type"].(string)
+	need := func(keys ...string) {
+		for _, k := range keys {
+			if _, ok := n[k]; !ok {
+				t.Errorf("%s: a %s node has no %s: %v", where, typ, k, n)
+			}
+		}
+	}
+	unique := func(id string) {
+		if id == "" || len(id) > 58 {
+			t.Errorf("%s: bad id %q", where, id)
+		}
+		if ids[id] {
+			t.Errorf("%s: id %q is used twice", where, id)
+		}
+		ids[id] = true
+	}
+	switch typ {
+	case "stack", "grid":
+		kids, _ := n["children"].([]any)
+		if len(kids) == 0 {
+			t.Errorf("%s: an empty %s", where, typ)
+		}
+		for _, k := range kids {
+			checkNode(t, where, k.(map[string]any), ids)
+		}
+	case "text":
+		if s, _ := n["value"].(string); s == "" {
+			t.Errorf("%s: empty text", where)
+		}
+	case "divider":
+	case "image":
+		need("url", "alt")
+		for _, k := range []string{"path", "media", "media_type", "w", "h"} {
+			if _, ok := n[k]; ok {
+				t.Errorf("%s: an image may only name a url, not %s", where, k)
+			}
+		}
+	case "progress":
+		need("value", "playhead")
+		ph := n["playhead"].(map[string]any)
+		for _, k := range []string{"position_ms", "duration_ms", "playing", "as_of"} {
+			if _, ok := ph[k]; !ok {
+				t.Errorf("%s: playhead has no %s", where, k)
+			}
+		}
+		if _, err := time.Parse("2006-01-02T15:04:05Z", ph["as_of"].(string)); err != nil {
+			t.Errorf("%s: as_of %v is not UTC RFC 3339", where, ph["as_of"])
+		}
+	case "slider":
+		need("id", "value", "plugin")
+		unique(n["id"].(string))
+		args := n["plugin"].(map[string]any)["args"].(map[string]any)
+		found := false
+		for _, v := range args {
+			if s, ok := v.(string); ok && strings.Contains(s, "{{") {
+				if s != "{{input.value}}" {
+					t.Errorf("%s: slider argument %q", where, s)
+				}
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("%s: slider %v passes no value", where, n["id"])
+		}
+	case "action":
+		need("action_id", "label", "plugin")
+		unique(n["action_id"].(string))
+		_, hasForm := n["form"]
+		for k, v := range n["plugin"].(map[string]any)["args"].(map[string]any) {
+			switch x := v.(type) {
+			case string:
+				if strings.Contains(x, "{{") && !(hasForm && strings.HasPrefix(x, "{{form.")) {
+					t.Errorf("%s: button argument %s=%q uses a template", where, k, x)
+				}
+			case float64, bool, nil:
+			default:
+				t.Errorf("%s: button argument %s is a %T", where, k, v)
+			}
+		}
+	case "list":
+		need("id", "items")
+		unique(n["id"].(string))
+		rows := map[string]bool{}
+		for _, it := range n["items"].([]any) {
+			row := it.(map[string]any)
+			id, _ := row["id"].(string)
+			if id == "" || rows[id] || row["title"] == nil || row["title"] == "" {
+				t.Errorf("%s: bad row %v", where, row)
+			}
+			rows[id] = true
+		}
+	case "timeline":
+		need("events")
+	default:
+		t.Errorf("%s: node type %q is not one the gateway knows for sure", where, typ)
+	}
+}
+
+func setNow(t *testing.T, now time.Time) {
+	t.Helper()
+	old := pluginNow
+	pluginNow = func() time.Time { return now }
+	t.Cleanup(func() { pluginNow = old })
+}
+
+func TestManifestIsWellFormed(t *testing.T) {
+	b, err := json.Marshal(PluginManifest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m struct {
+		Protocol int
+		Name     string
+		Guide    string
+		Tools    []struct {
+			Name, Description, Effect string
+			InputSchema               map[string]any `json:"input_schema"`
+			Changes                   []string
+		}
+		Views []struct {
+			Name  string
+			Sheet bool
+		}
+	}
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	eq(t, "protocol", m.Protocol, 1)
+	eq(t, "name", m.Name, "spot")
+	if len(m.Guide) > 4000 {
+		t.Fatalf("guide is %d characters", len(m.Guide))
+	}
+	views := map[string]bool{}
+	for _, v := range m.Views {
+		views[v.Name] = true
+	}
+	for _, want := range []string{"now", "now_compact", "rooms", "next", "foryou", "recent", "limits", "rooms_sheet", "draft"} {
+		if !views[want] {
+			t.Errorf("no view %s", want)
+		}
+	}
+	writes := map[string]bool{}
+	for _, tool := range m.Tools {
+		if tool.InputSchema["type"] != "object" || tool.Description == "" {
+			t.Errorf("tool %s: bad schema or description", tool.Name)
+		}
+		writes[tool.Name] = tool.Effect == "write"
+		for _, ch := range tool.Changes {
+			if !views[ch] {
+				t.Errorf("tool %s changes an unknown view %s", tool.Name, ch)
+			}
+		}
+	}
+	for _, read := range []string{"now", "rooms", "search", "history", "stats", "top", "recent", "playlists", "mix", "daily", "fresh", "deeper", "rabbithole"} {
+		if w, ok := writes[read]; !ok || w {
+			t.Errorf("%s should be a read tool", read)
+		}
+	}
+	for _, write := range []string{"play", "transport", "volume", "rooms_set", "rooms_move", "queue", "feedback", "mark", "like", "draft", "playlist", "tick"} {
+		if !writes[write] {
+			t.Errorf("%s should be a write tool", write)
+		}
+	}
+}
+
+func TestTheAgentNeverStartsMusicOnItsOwn(t *testing.T) {
+	w := newWorld(t)
+	setNow(t, at(15, 0))
+
+	mustRefuse(t, call(t, "play", "agent", false, map[string]any{"room": "Kitchen", "playlist": "Saturday cooking"}), "conversation")
+	mustRefuse(t, call(t, "play", "timer", false, map[string]any{"room": "Kitchen", "what": "mix"}), "conversation")
+	if _, _, state := w.sonos.Playing("Kitchen"); state == "PLAYING" {
+		t.Fatal("music started")
+	}
+
+	// Paused music is not resumed, a room is not added, music is not moved.
+	w.sonos.Start("Kitchen", w.tracks(0, 3)...)
+	mustOK(t, call(t, "transport", "agent", false, map[string]any{"action": "pause", "room": "Kitchen"}))
+	mustRefuse(t, call(t, "transport", "agent", false, map[string]any{"action": "resume", "room": "Kitchen"}), "conversation")
+	mustOK(t, call(t, "transport", "tap", false, map[string]any{"action": "resume", "room": "Kitchen"}))
+	mustRefuse(t, call(t, "rooms_set", "agent", false, map[string]any{"play_in": []string{"Kitchen", "Den"}}), "conversation")
+	mustRefuse(t, call(t, "rooms_move", "agent", false, map[string]any{"to": "Den"}), "conversation")
+	eq(t, "groups", fmt.Sprint(w.sonos.Groups()), "[[Den] [Kitchen] [Porch] [Study]]")
+
+	// With the owner there it plays, but does not replace without a yes.
+	mustRefuse(t, call(t, "play", "agent", true, map[string]any{"room": "Kitchen", "playlist": "Saturday cooking"}), "replace")
+	res := mustOK(t, call(t, "play", "agent", true, map[string]any{"room": "Kitchen", "playlist": "Saturday cooking", "replace": true}))
+	if !hasString(res.Changed, "now") || res.NextTickSeconds <= 0 || res.NextTickSeconds > 5 {
+		t.Fatalf("changed %v, next tick %v", res.Changed, res.NextTickSeconds)
+	}
+	eq(t, "queue", w.sonos.Queue("Kitchen"), w.spotify.PlaylistByName("Saturday cooking").TrackIDs)
+
+	// Not in quiet hours, even when asked; a tap still can.
+	setNow(t, at(23, 0))
+	mustRefuse(t, call(t, "play", "agent", true, map[string]any{"room": "Den", "what": "mix"}), "quiet hours")
+	mustOK(t, call(t, "play", "tap", false, map[string]any{"room": "Den", "playlist": "Morning light"}))
+
+	acts, _ := RecentActions(ctxT(t), 20)
+	refused := 0
+	for _, a := range acts {
+		if a.Outcome == "refused" {
+			refused++
+		}
+	}
+	if refused < 6 {
+		t.Fatalf("%d refusals on record, want every one: %+v", refused, acts)
+	}
+}
+
+func TestTheAgentsVolumeIsCappedAndATapIsNot(t *testing.T) {
+	w := newWorld(t)
+	setNow(t, at(15, 0))
+	w.sonos.SetVolume("Kitchen", 20)
+
+	res := mustOK(t, call(t, "volume", "agent", true, map[string]any{"room": "Kitchen", "level": 80}))
+	eq(t, "agent volume", w.sonos.Volume("Kitchen"), 40)
+	if !strings.Contains(res.Content, "loudest") {
+		t.Fatalf("the cap is not reported: %s", res.Content)
+	}
+	// A slider gives a number that may not be whole.
+	mustOK(t, call(t, "volume", "tap", false, map[string]any{"room": "Kitchen", "level": 71.0}))
+	eq(t, "tap volume", w.sonos.Volume("Kitchen"), 71)
+	mustRefuse(t, call(t, "volume", "agent", true, map[string]any{"room": "Kitchen", "level": 90}), "limit")
+	mustOK(t, call(t, "volume", "agent", true, map[string]any{"room": "Kitchen", "change": -11}))
+	eq(t, "lowered to the cap", w.sonos.Volume("Kitchen"), 40)
+	mustOK(t, call(t, "volume", "tap", false, map[string]any{"room": "Kitchen", "level": 66}))
+
+	// Starting music in a loud room turns it down first.
+	res = mustOK(t, call(t, "play", "agent", true, map[string]any{"room": "Kitchen", "playlist": "Morning light"}))
+	eq(t, "capped before playing", w.sonos.Volume("Kitchen"), 40)
+	if !strings.Contains(res.Content, "turned down") {
+		t.Fatalf("not reported: %s", res.Content)
+	}
+
+	// Quiet hours: down is fine, up is not, and unmuting is not.
+	setNow(t, at(23, 30))
+	mustOK(t, call(t, "volume", "agent", true, map[string]any{"room": "Kitchen", "level": 10}))
+	mustRefuse(t, call(t, "volume", "agent", true, map[string]any{"room": "Kitchen", "level": 15}), "quiet hours")
+	mustOK(t, call(t, "volume", "agent", true, map[string]any{"room": "Kitchen", "mute": true}))
+	mustRefuse(t, call(t, "volume", "agent", true, map[string]any{"room": "Kitchen", "mute": false}), "quiet hours")
+	mustOK(t, call(t, "volume", "tap", false, map[string]any{"room": "Kitchen", "group": true, "mute": false}))
+	if w.sonos.Muted("Kitchen") {
+		t.Fatal("the tap did not unmute")
+	}
+}
+
+func TestABrokenConfigAllowsTheAgentNothing(t *testing.T) {
+	w := newWorld(t)
+	setNow(t, at(15, 0))
+	if err := os.WriteFile(os.Getenv("SPOT_CONFIG"), []byte(`{"agent": {"max_volume": "loud"`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	mustRefuse(t, call(t, "volume", "agent", true, map[string]any{"room": "Kitchen", "level": 5}), "config")
+	mustRefuse(t, call(t, "play", "agent", true, map[string]any{"room": "Kitchen", "what": "mix"}), "config")
+	mustOK(t, call(t, "volume", "tap", false, map[string]any{"room": "Kitchen", "level": 33}))
+	eq(t, "tap", w.sonos.Volume("Kitchen"), 33)
+	if !strings.Contains(view(t, "limits", nil), "cannot be read") {
+		t.Fatal("the limits tile does not say the config is broken")
+	}
+}
+
+func TestDeletingAPlaylistNeedsTheOwnersYes(t *testing.T) {
+	w := newWorld(t)
+	setNow(t, at(15, 0))
+	args := func(confirm string) map[string]any {
+		m := map[string]any{"action": "delete", "playlist": "Morning light"}
+		if confirm != "" {
+			m["confirm"] = confirm
+		}
+		return m
+	}
+	mustRefuse(t, call(t, "playlist", "agent", false, args("Morning light")), "yes")
+	mustRefuse(t, call(t, "playlist", "agent", true, args("")), "confirm")
+	mustRefuse(t, call(t, "playlist", "agent", true, args("Saturday cooking")), "confirm")
+	if w.spotify.PlaylistByName("Morning light") == nil {
+		t.Fatal("deleted without a yes")
+	}
+	mustOK(t, call(t, "playlist", "agent", true, args("Morning light")))
+	if w.spotify.PlaylistByName("Morning light") != nil {
+		t.Fatal("not deleted")
+	}
+
+	// Making, filling and saving are free, in or out of a conversation.
+	ids := w.tracks(3, 2)
+	res := mustOK(t, call(t, "draft", "agent", false, map[string]any{"action": "new", "name": "Porch evening", "why": "slow ones",
+		"tracks": []map[string]any{{"query": "spotify:track:" + ids[0], "reason": "opens gently"}, {"query": "spotify:track:" + ids[1]}}}))
+	if !hasString(res.Changed, "foryou") {
+		t.Fatalf("changed: %v", res.Changed)
+	}
+	mustOK(t, call(t, "draft", "agent", false, map[string]any{"action": "save", "draft": "Porch evening"}))
+	pl := w.spotify.PlaylistByName("Porch evening")
+	if pl == nil {
+		t.Fatal("the draft was not saved")
+	}
+	eq(t, "saved tracks", pl.TrackIDs, ids)
+	mustOK(t, call(t, "draft", "agent", false, map[string]any{"action": "delete", "draft": 1}))
+	if w.spotify.PlaylistByName("Porch evening") == nil {
+		t.Fatal("deleting a draft deleted the playlist")
+	}
+}
+
+func TestArgumentsAreChecked(t *testing.T) {
+	newWorld(t)
+	mustRefuse(t, call(t, "volume", "tap", false, map[string]any{"room": "Kitchen", "levle": 20}), "levle")
+	mustRefuse(t, call(t, "play", "tap", false, map[string]any{"room": "Kitchen"}), "exactly one")
+	mustRefuse(t, call(t, "tick", "agent", true, nil), "timer")
+	if res := PluginCall(ctxT(t), "nope", nil); res.OK {
+		t.Fatal("an unknown tool ran")
+	}
+}
+
+func TestTheTimerKeepsTheTilesAndSaysWhenToComeBack(t *testing.T) {
+	w := newWorld(t)
+	setNow(t, at(15, 0))
+
+	// Before anything was read, every view still draws.
+	for _, name := range tileViews {
+		view(t, name, nil)
+	}
+
+	res := mustOK(t, call(t, "tick", "timer", false, nil))
+	eq(t, "idle rhythm", res.NextTickSeconds, 120.0)
+	if !hasString(res.Changed, "rooms") {
+		t.Fatalf("the rooms tile was not drawn: %v", res.Changed)
+	}
+	if !strings.Contains(view(t, "now", nil), "Nothing is playing") {
+		t.Fatal("now should be empty")
+	}
+
+	ids := w.tracks(0, 4)
+	w.sonos.Start("Kitchen", ids...)
+	w.sonos.Join("Kitchen", "Den")
+	res = mustOK(t, call(t, "tick", "timer", false, nil))
+	if res.NextTickSeconds > 15 || res.NextTickSeconds < 1 {
+		t.Fatalf("next tick while playing: %v", res.NextTickSeconds)
+	}
+	for _, want := range []string{"now", "now_compact", "rooms", "next", "recent"} {
+		if !hasString(res.Changed, want) {
+			t.Errorf("%s did not change: %v", want, res.Changed)
+		}
+	}
+	title := w.spotify.Track(ids[0]).Name
+	now := view(t, "now", nil)
+	for _, want := range []string{title, "playhead", `"pause"`, "vol-now", "Kitchen · Den"} {
+		if !strings.Contains(now, want) {
+			t.Errorf("now lacks %s: %s", want, now)
+		}
+	}
+	if !strings.Contains(view(t, "recent", nil), title) {
+		t.Error("the play is not in Recently")
+	}
+	next := view(t, "next", nil)
+	if strings.Contains(next, `"title":"`+title+`"`) || !strings.Contains(next, w.spotify.Track(ids[1]).Name) {
+		t.Errorf("up next should start after the track playing: %s", next)
+	}
+
+	// Nothing new: nothing is redrawn, so the bar is the client's to move.
+	res = mustOK(t, call(t, "tick", "timer", false, nil))
+	if len(res.Changed) != 0 {
+		t.Fatalf("a quiet round redrew %v", res.Changed)
+	}
+
+	// Near the end of the track the timer asks to come back just after it.
+	left := w.spotify.TrackLength(ids[0]) - 4*time.Second
+	w.clock.Advance(left)
+	res = mustOK(t, call(t, "tick", "timer", false, nil))
+	if res.NextTickSeconds < 4 || res.NextTickSeconds > 6 {
+		t.Fatalf("next tick near the end: %v", res.NextTickSeconds)
+	}
+	if !hasString(res.Changed, "now") {
+		t.Fatal("a playhead that jumped was not redrawn")
+	}
+}
+
+func TestDailyAndFreshAreRebuiltInTheMorning(t *testing.T) {
+	newWorld(t)
+	setNow(t, at(5, 30))
+	mustOK(t, call(t, "tick", "timer", false, nil))
+	if loadBuilt(ctxT(t), dailyKey) != nil {
+		t.Fatal("built before six")
+	}
+	setNow(t, at(6, 1))
+	res := mustOK(t, call(t, "tick", "timer", false, nil))
+	if loadBuilt(ctxT(t), dailyKey) == nil {
+		t.Fatal("Daily was not built")
+	}
+	if !hasString(res.Changed, "foryou") {
+		t.Fatalf("changed: %v", res.Changed)
+	}
+	if !strings.Contains(view(t, "foryou", nil), "play-daily") {
+		t.Fatal("no Daily card")
+	}
+	built := loadBuilt(ctxT(t), dailyKey).BuiltAt
+	setNow(t, at(9, 0))
+	mustOK(t, call(t, "tick", "timer", false, nil))
+	if !loadBuilt(ctxT(t), dailyKey).BuiltAt.Equal(built) {
+		t.Fatal("built twice in a day")
+	}
+	// A tap plays it.
+	mustOK(t, call(t, "play", "tap", false, map[string]any{"room": "Study", "what": "daily"}))
+}
+
+func TestTilesAndSheetsDrawWhatPlays(t *testing.T) {
+	w := newWorld(t)
+	setNow(t, at(15, 0))
+	ids := w.tracks(0, 3)
+	mustOK(t, call(t, "draft", "agent", true, map[string]any{"action": "new", "name": "Supper", "why": "for the stove",
+		"tracks": []map[string]any{
+			{"query": "spotify:track:" + ids[0], "reason": "starts warm"},
+			{"query": "spotify:track:" + ids[1], "reason": "keeps the pace"},
+			{"query": "spotify:track:" + ids[2]}}}))
+	mustOK(t, call(t, "play", "agent", true, map[string]any{"room": "Kitchen", "draft": "Supper"}))
+	w.spotify.PlayOn("Desk Laptop")
+
+	if now := view(t, "now", nil); !strings.Contains(now, "from “Supper”") || !strings.Contains(now, "The agent: ") {
+		t.Errorf("now does not say where the music came from: %s", now)
+	}
+	if next := view(t, "next", nil); !strings.Contains(next, "The agent: keeps the pace") {
+		t.Errorf("up next lacks the reason: %s", next)
+	}
+	rooms := view(t, "rooms", nil)
+	for _, want := range []string{"vol-kitchen", "vol-study", "Other speakers", "rooms_sheet", "active recently"} {
+		if !strings.Contains(rooms, want) {
+			t.Errorf("rooms lacks %s", want)
+		}
+	}
+	if s := view(t, "rooms_sheet", map[string]any{"mode": "group"}); !strings.Contains(s, `"toggle":"Den"`) {
+		t.Errorf("group sheet: %s", s)
+	}
+	if s := view(t, "rooms_sheet", map[string]any{"mode": "move"}); !strings.Contains(s, `"to":"Den"`) || strings.Contains(s, `"to":"Kitchen"`) {
+		t.Errorf("move sheet: %s", s)
+	}
+	if s := view(t, "draft", map[string]any{"id": 1}); !strings.Contains(s, "starts warm") || !strings.Contains(s, "Save to Spotify") {
+		t.Errorf("draft sheet: %s", s)
+	}
+	if s := view(t, "draft", map[string]any{"id": 99}); !strings.Contains(s, "gone") {
+		t.Errorf("a missing draft: %s", s)
+	}
+	if s := view(t, "limits", nil); !strings.Contains(s, "10 PM to 7 AM") || !strings.Contains(s, "Played Supper") {
+		t.Errorf("limits: %s", s)
+	}
+	view(t, "foryou", nil)
+	view(t, "now_compact", nil)
+
+	// The sheets' buttons do what they say.
+	mustOK(t, call(t, "rooms_set", "tap", false, map[string]any{"toggle": "Den", "from": "Kitchen"}))
+	eq(t, "grouped", fmt.Sprint(w.sonos.Groups()), "[[Kitchen Den] [Porch] [Study]]")
+	mustOK(t, call(t, "rooms_set", "tap", false, map[string]any{"toggle": "Den", "from": "Kitchen"}))
+	eq(t, "ungrouped", fmt.Sprint(w.sonos.Groups()), "[[Den] [Kitchen] [Porch] [Study]]")
+	res := mustOK(t, call(t, "rooms_move", "tap", false, map[string]any{"to": "Pocket Phone"}))
+	if dev, id, _, playing := w.spotify.Player(); dev != "Pocket Phone" || id != ids[0] || !playing {
+		t.Fatalf("hand-off: %s %s %v (%s)", dev, id, playing, res.Content)
+	}
+	if now := view(t, "now", nil); !strings.Contains(now, "Pocket Phone") || !strings.Contains(now, `"device":"Pocket Phone"`) {
+		t.Errorf("now does not follow the music to the phone: %s", now)
+	}
+}
+
+func TestQueueRowsNameTheirTrack(t *testing.T) {
+	w := newWorld(t)
+	ids := w.tracks(2, 4)
+	w.sonos.Start("Kitchen", ids...)
+	mustOK(t, call(t, "tick", "timer", false, nil))
+
+	mustRefuse(t, call(t, "queue", "tap", false, map[string]any{"action": "remove", "room": "Kitchen", "at": "3:" + ids[3]}), "changed")
+	mustOK(t, call(t, "queue", "tap", false, map[string]any{"action": "remove", "room": "Kitchen", "at": "3:" + ids[2]}))
+	eq(t, "queue", w.sonos.Queue("Kitchen"), []string{ids[0], ids[1], ids[3]})
+	mustOK(t, call(t, "queue", "agent", false, map[string]any{"action": "add", "room": "Kitchen", "tracks": []string{ids[2]}}))
+	eq(t, "queue", w.sonos.Queue("Kitchen"), []string{ids[0], ids[1], ids[3], ids[2]})
+	mustOK(t, call(t, "like", "tap", false, map[string]any{"room": "Kitchen"}))
+	if !hasString(w.spotify.Liked(), ids[0]) {
+		t.Fatal("not liked")
+	}
+	if now := view(t, "now", nil); !strings.Contains(now, "heart-fill") {
+		t.Errorf("the heart is not filled: %s", now)
+	}
+}
