@@ -24,3 +24,4 @@ spot.db-wal
 # Go
 vendor/
 /.claude/
+/spot-fake

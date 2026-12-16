@@ -48,6 +48,38 @@ CREATE TABLE IF NOT EXISTS tracks (
   popularity   INTEGER,
   fetched_at   INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS drafts (
+  id          INTEGER PRIMARY KEY,
+  name        TEXT NOT NULL,
+  why         TEXT NOT NULL DEFAULT '',
+  playlist_id TEXT NOT NULL DEFAULT '',
+  created_at  INTEGER NOT NULL,
+  updated_at  INTEGER NOT NULL,
+  saved_at    INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS draft_tracks (
+  draft_id INTEGER NOT NULL,
+  pos      INTEGER NOT NULL,
+  track_id TEXT NOT NULL,
+  reason   TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (draft_id, track_id)
+);
+
+CREATE TABLE IF NOT EXISTS agent_actions (
+  id      INTEGER PRIMARY KEY,
+  at      INTEGER NOT NULL,
+  origin  TEXT NOT NULL,
+  tool    TEXT NOT NULL,
+  outcome TEXT NOT NULL,
+  detail  TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS state (
+  key        TEXT PRIMARY KEY,
+  value      TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);
 `
 
 // trackCacheTTL controls how long a cached row in `tracks` is considered
@@ -68,9 +100,10 @@ func dbPath() string {
 	if p := os.Getenv("SPOT_DB_PATH"); p != "" {
 		return p
 	}
-	tokenPath := env("SPOTIFY_TOKEN_PATH", defaultTokenPath)
-	dir := filepath.Dir(tokenPath)
-	return filepath.Join(dir, "spot.db")
+	if d := dataDir(); d != "" {
+		return filepath.Join(d, "spot.db")
+	}
+	return filepath.Join(filepath.Dir(tokenPath()), "spot.db")
 }
 
 // getDB lazily opens spot.db, runs migrations, and chmods it to 0600. The
@@ -79,12 +112,19 @@ func dbPath() string {
 func getDB(ctx context.Context) (*sql.DB, error) {
 	dbOnce.Do(func() {
 		path := dbPath()
-		db, err := sql.Open("sqlite", path)
+		// Plugin calls are separate processes that may overlap (a tap
+		// beside the timer): wait for a writer instead of failing.
+		db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)")
 		if err != nil {
 			dbErr = fmt.Errorf("open sqlite %s: %w", path, err)
 			return
 		}
 		if _, err := db.ExecContext(ctx, schema); err != nil {
+			_ = db.Close()
+			dbErr = fmt.Errorf("migrate %s: %w", path, err)
+			return
+		}
+		if err := migrateColumns(ctx, db); err != nil {
 			_ = db.Close()
 			dbErr = fmt.Errorf("migrate %s: %w", path, err)
 			return
@@ -132,16 +172,18 @@ func CacheTrack(ctx context.Context, t *trackInfo, popularity int) error {
 		pop = sql.NullInt64{Int64: int64(popularity), Valid: true}
 	}
 	_, err = db.ExecContext(ctx,
-		`INSERT INTO tracks (id, title, artist_id, artist_name, album, popularity, fetched_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?)
+		`INSERT INTO tracks (id, title, artist_id, artist_name, album, popularity, fetched_at, image_url, duration_ms)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(id) DO UPDATE SET
 		   title       = excluded.title,
 		   artist_id   = excluded.artist_id,
 		   artist_name = excluded.artist_name,
 		   album       = excluded.album,
-		   popularity  = excluded.popularity,
-		   fetched_at  = excluded.fetched_at`,
-		t.TrackID, t.Title, t.ArtistID, t.Artist, t.Album, pop, time.Now().Unix(),
+		   popularity  = COALESCE(excluded.popularity, tracks.popularity),
+		   fetched_at  = excluded.fetched_at,
+		   image_url   = CASE WHEN excluded.image_url <> '' THEN excluded.image_url ELSE tracks.image_url END,
+		   duration_ms = CASE WHEN excluded.duration_ms > 0 THEN excluded.duration_ms ELSE tracks.duration_ms END`,
+		t.TrackID, t.Title, t.ArtistID, t.Artist, t.Album, pop, time.Now().Unix(), t.ImageURL, t.DurationMS,
 	)
 	if err != nil {
 		return fmt.Errorf("cache track %s: %w", t.TrackID, err)
@@ -163,14 +205,15 @@ func LookupTrack(ctx context.Context, id string) (*trackInfo, error) {
 		return nil, err
 	}
 	var (
-		title, artistID, artistName, album sql.NullString
-		fetchedAt                          int64
+		title, artistID, artistName, album, image sql.NullString
+		duration                                  sql.NullInt64
+		fetchedAt                                 int64
 	)
 	err = db.QueryRowContext(ctx,
-		`SELECT title, artist_id, artist_name, album, fetched_at
+		`SELECT title, artist_id, artist_name, album, fetched_at, image_url, duration_ms
 		   FROM tracks WHERE id = ?`,
 		id,
-	).Scan(&title, &artistID, &artistName, &album, &fetchedAt)
+	).Scan(&title, &artistID, &artistName, &album, &fetchedAt, &image, &duration)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -192,5 +235,53 @@ func LookupTrack(ctx context.Context, id string) (*trackInfo, error) {
 		ArtistID: artistID.String,
 		Artist:   artistName.String,
 		Album:    album.String,
+
+		ImageURL:   image.String,
+		DurationMS: duration.Int64,
 	}, nil
+}
+
+// migrateColumns adds the columns newer versions keep, to a database made
+// by an older one. Each is added only when missing, so it is safe to run
+// at every open.
+func migrateColumns(ctx context.Context, db *sql.DB) error {
+	want := []struct{ table, column, decl string }{
+		{"tracks", "image_url", "TEXT NOT NULL DEFAULT ''"},
+		{"tracks", "duration_ms", "INTEGER NOT NULL DEFAULT 0"},
+	}
+	for _, w := range want {
+		has, err := hasColumn(ctx, db, w.table, w.column)
+		if err != nil {
+			return err
+		}
+		if has {
+			continue
+		}
+		if _, err := db.ExecContext(ctx, "ALTER TABLE "+w.table+" ADD COLUMN "+w.column+" "+w.decl); err != nil {
+			// Another process may have added it between the check and here.
+			if has, herr := hasColumn(ctx, db, w.table, w.column); herr == nil && has {
+				continue
+			}
+			return err
+		}
+	}
+	return nil
+}
+
+func hasColumn(ctx context.Context, db *sql.DB, table, column string) (bool, error) {
+	rows, err := db.QueryContext(ctx, "SELECT name FROM pragma_table_info(?)", table)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return false, err
+		}
+		if name == column {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
 }

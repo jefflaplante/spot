@@ -86,7 +86,7 @@ func Deeper(ctx context.Context, artist string, opts DeeperOptions) ([]DeeperTra
 	// Skip-set of "well-known" track IDs. We don't want these in the
 	// output: the whole point of Deeper is the OTHER tracks. US is a
 	// reasonable default market — matches artistTopTracks in play.go.
-	topTracks, err := c.GetArtistsTopTracks(ctx, artistID, "US")
+	topTracks, err := topTracksOf(ctx, c, artistID)
 	if err != nil {
 		return nil, fmt.Errorf("artist top tracks: %w", err)
 	}

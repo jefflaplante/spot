@@ -277,24 +277,9 @@ func PlayTrackIDsViaSonos(ctx context.Context, zone string, trackIDs []string) e
 	if len(trackIDs) == 0 {
 		return fmt.Errorf("no tracks to play")
 	}
-	zones, err := ListSonosZones(ctx)
+	z, err := zoneFor(ctx, zone)
 	if err != nil {
 		return err
-	}
-	needle := strings.ToLower(zone)
-	var z *Zone
-	for i := range zones {
-		if strings.Contains(strings.ToLower(zones[i].Name), needle) {
-			z = &zones[i]
-			break
-		}
-	}
-	if z == nil {
-		names := make([]string, len(zones))
-		for i, zz := range zones {
-			names[i] = zz.Name
-		}
-		return fmt.Errorf("no Sonos zone matching %q; visible zones: %v", zone, names)
 	}
 
 	cfg, err := lookupSpotifyService(ctx, z.CoordinatorIP)

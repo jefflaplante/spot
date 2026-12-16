@@ -830,3 +830,118 @@ ever resolved on this machine.
 ├── go.mod / go.sum
 └── README.md
 ```
+
+## Rooms, grouping and moving the music
+
+The household is read from the speakers over UPnP, the way the Sonos app
+sees it: rooms, the groups they are in, each room's volume, and what each
+group plays. A stereo pair or a home theatre set is one room. A room is
+named by its exact name in any case, or by a part of the name that fits
+only one room.
+
+```sh
+spot rooms                                  # every room, what plays where, and the Spotify devices
+spot rooms set --play-in Kitchen,Porch      # play in exactly these rooms; others of the group drop out
+spot rooms move --to Den                    # carry on in other rooms; the queue never stops
+spot rooms move --to "Pocket Phone"         # hand off to a phone or computer
+spot rooms move --to Kitchen                # ...and back to the rooms
+spot gvol Kitchen 30                        # volume of the whole group, keeping the rooms' balance
+spot mute Den on
+spot previous Kitchen
+spot seek Kitchen 1:23
+spot device "Desk Laptop" pause             # pause, resume, next, previous, volume <n>
+```
+
+`rooms set` and `rooms move` take `--from <room>` when more than one group
+is playing. When the room holding the queue is dropped, the queue is
+handed to the first room named, so the music does not restart.
+
+A hand-off to or from a Spotify device starts the same track at the same
+place with the rest of the queue behind it, and stops the source only
+once the target is heard to play. If the target never starts, the source
+keeps playing and the command says so. Two limits come from Spotify:
+
+- A phone or computer can be moved to only while Spotify lists it, which
+  it does while its Spotify app was active recently. `spot rooms` shows
+  what is listed now.
+- Moving from a device to the rooms carries the current track and up to
+  the next 20 queued, which is all Spotify reports.
+
+## Whole playlists, albums and drafts
+
+```sh
+spot playlist play "Saturday cooking" Kitchen
+spot album "Slow Harbor" Den
+spot playlist delete "Old mix" --yes
+```
+
+A playlist or album is first handed to the speaker as one container; if
+the speaker refuses it, the tracks are queued one by one (up to 300).
+
+A draft is a playlist in the making. It lives in `spot.db` with a reason
+for every track, and nothing is written to Spotify until it is saved.
+Saving again updates the same playlist.
+
+```sh
+spot draft new "Sunday slow" --why "For a slow morning" --reason "opens gently" "Tin Roof Morning"
+spot draft add "Sunday slow" --reason "you played it twice this week" "Saltbox"
+spot draft show "Sunday slow"
+spot draft drop "Sunday slow" saltbox
+spot draft play "Sunday slow" Kitchen       # play it before deciding
+spot draft save "Sunday slow"               # now it is a private Spotify playlist
+spot draft list
+spot draft delete "Sunday slow"             # the saved playlist stays in Spotify
+```
+
+`spot now`, `spot queue` and `spot history` carry `image_url` (the cover)
+and `duration_ms` in their `--json` output.
+
+## What the agent may do
+
+When spot runs as a plugin for an agent, the agent is held to limits kept
+in spot's config file and enforced in the binary. Your own taps and
+commands are never limited.
+
+```json
+{
+  "agent": {
+    "max_volume": 40,
+    "quiet_start": "22:00",
+    "quiet_end": "07:00",
+    "rooms": []
+  }
+}
+```
+
+- The agent's volume is capped at `max_volume`.
+- In quiet hours the agent makes nothing louder and starts nothing.
+- The agent starts music only when you ask in a conversation, never on
+  its own and never from a timer.
+- `rooms` lists the rooms the agent may play in; empty means every room.
+- A room that is already playing is not taken over without asking.
+- A playlist is deleted only when you say yes in a conversation.
+
+Pausing, skipping, turning down, queueing and making drafts are always
+allowed. The file is `config.json` in the plugin's data directory, or
+`spot.json` beside the token, or the path in `SPOT_CONFIG`; without a
+file the values above hold. A file that cannot be read lifts nothing: the
+agent is then refused everything the limits cover. `spot limits` shows the
+limits and what the agent did, was capped at, or was refused.
+
+## Tests and the fake household
+
+`go test -race ./...` never touches a real speaker, the real Spotify API,
+your token or your `spot.db`. Tests run against the `spottest` package: a
+fake Sonos household (one local HTTP server per speaker, answering the
+UPnP calls spot makes) and a fake Spotify Web API with an invented
+catalog. To try spot by hand against the same fakes:
+
+```sh
+go run ./cmd/spot-fake -dir /tmp/spot-fake &
+set -a; . /tmp/spot-fake/env; set +a
+spot rooms
+```
+
+## License
+
+[PolyForm Noncommercial 1.0.0](LICENSE).

@@ -116,7 +116,7 @@ func (p *persistingSource) Token() (*oauth2.Token, error) {
 }
 
 func loadClient(ctx context.Context) (*sp.Client, error) {
-	path := env("SPOTIFY_TOKEN_PATH", defaultTokenPath)
+	path := tokenPath()
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("open token cache %s: %w (run Authenticate first)", path, err)
@@ -129,9 +129,25 @@ func loadClient(ctx context.Context) (*sp.Client, error) {
 	}
 
 	cfg := newOAuth2Config()
+	if u := os.Getenv("SPOTIFY_TOKEN_URL"); u != "" {
+		cfg.Endpoint.TokenURL = u // a fake token endpoint in tests
+	}
 	base := cfg.TokenSource(ctx, &tok)
 	src := oauth2.ReuseTokenSource(&tok, &persistingSource{src: base, path: path})
-	return sp.New(oauth2.NewClient(ctx, src)), nil
+	return sp.New(oauth2.NewClient(ctx, src), apiOptions()...), nil
+}
+
+// apiOptions points the client at another Web API address when
+// SPOTIFY_API_URL is set (a fake API in tests). Empty means Spotify's own.
+func apiOptions() []sp.ClientOption {
+	base := os.Getenv("SPOTIFY_API_URL")
+	if base == "" {
+		return nil
+	}
+	if !strings.HasSuffix(base, "/") {
+		base += "/"
+	}
+	return []sp.ClientOption{sp.WithBaseURL(base)}
 }
 
 func getClient(ctx context.Context) (*sp.Client, error) {
@@ -252,6 +268,10 @@ type trackInfo struct {
 	Title    string
 	Artist   string // primary artist's name
 	Album    string
+	// Cover and length, from Spotify. Empty/zero when the source had
+	// none (a track read from an album listing carries no cover).
+	ImageURL   string
+	DurationMS int64
 }
 
 func makeTrackInfo(t *sp.FullTrack) *trackInfo {
@@ -259,6 +279,9 @@ func makeTrackInfo(t *sp.FullTrack) *trackInfo {
 		TrackID: strings.TrimPrefix(string(t.URI), "spotify:track:"),
 		Title:   t.Name,
 		Album:   t.Album.Name,
+
+		ImageURL:   pickCover(t.Album.Images),
+		DurationMS: int64(t.Duration),
 	}
 	if len(t.Artists) > 0 {
 		info.ArtistID = string(t.Artists[0].ID)
@@ -327,7 +350,7 @@ func artistTopAsSeed(ctx context.Context, artistID string) (*trackInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	tops, err := c.GetArtistsTopTracks(ctx, sp.ID(artistID), "US")
+	tops, err := topTracksOf(ctx, c, sp.ID(artistID))
 	if err != nil {
 		return nil, fmt.Errorf("artist top tracks: %w", err)
 	}
@@ -354,7 +377,7 @@ func tryArtistResolution(ctx context.Context, query string) (*trackInfo, bool) {
 		if !matchArtistName(query, a.Name) {
 			continue
 		}
-		tops, err := c.GetArtistsTopTracks(ctx, a.ID, "US")
+		tops, err := topTracksOf(ctx, c, a.ID)
 		if err != nil || len(tops) == 0 {
 			return nil, false
 		}
@@ -400,7 +423,7 @@ func lookupSpotifyTracks(ctx context.Context, ids []string) (map[string]*trackIn
 		for j, id := range ids[i:end] {
 			chunk[j] = sp.ID(id)
 		}
-		tracks, err := c.GetTracks(ctx, chunk)
+		tracks, err := tracksOf(ctx, c, chunk)
 		if err != nil {
 			return nil, err
 		}
@@ -422,7 +445,7 @@ func artistTopTracks(ctx context.Context, artistID, excludeID string) ([]*trackI
 	if err != nil {
 		return nil, err
 	}
-	tracks, err := c.GetArtistsTopTracks(ctx, sp.ID(artistID), "US")
+	tracks, err := topTracksOf(ctx, c, sp.ID(artistID))
 	if err != nil {
 		return nil, fmt.Errorf("artist top tracks: %w", err)
 	}

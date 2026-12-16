@@ -577,22 +577,26 @@ the queue, start it with "spot play -v sonos -c <something> <zone>" first
 				return err
 			}
 			type queueTrackJSON struct {
-				Position int    `json:"position"`
-				Title    string `json:"title"`
-				Artist   string `json:"artist"`
-				Album    string `json:"album"`
-				URI      string `json:"uri"`
-				Current  bool   `json:"current"`
+				Position   int    `json:"position"`
+				Title      string `json:"title"`
+				Artist     string `json:"artist"`
+				Album      string `json:"album"`
+				URI        string `json:"uri"`
+				Current    bool   `json:"current"`
+				ImageURL   string `json:"image_url,omitempty"`
+				DurationMS int64  `json:"duration_ms,omitempty"`
 			}
 			tracks := make([]queueTrackJSON, 0, len(q.Tracks))
 			for i, t := range q.Tracks {
 				tracks = append(tracks, queueTrackJSON{
-					Position: i + 1,
-					Title:    t.Title,
-					Artist:   t.Artist,
-					Album:    t.Album,
-					URI:      t.URI,
-					Current:  i+1 == q.Position,
+					Position:   i + 1,
+					Title:      t.Title,
+					Artist:     t.Artist,
+					Album:      t.Album,
+					URI:        t.URI,
+					Current:    i+1 == q.Position,
+					ImageURL:   t.ImageURL,
+					DurationMS: t.DurationMS,
 				})
 			}
 			out := struct {
@@ -794,7 +798,13 @@ started via spot, the Sonos app, Spotify Connect, or anything else.`,
 				Position    string `json:"position,omitempty"`
 				URI         string `json:"uri,omitempty"`
 				AlbumArtURI string `json:"album_art_uri,omitempty"`
+				TrackID     string `json:"track_id,omitempty"`
+				ImageURL    string `json:"image_url,omitempty"`
+				DurationMS  int64  `json:"duration_ms,omitempty"`
 			}{
+				TrackID:     p.TrackID,
+				ImageURL:    p.ImageURL,
+				DurationMS:  p.DurationMS,
 				Zone:        p.Zone,
 				State:       state,
 				Title:       p.Title,
@@ -2068,6 +2078,7 @@ match.`,
 		},
 	})
 
+	addMusicCommands(root, playlistCmd)
 	root.AddCommand(playlistCmd)
 
 	if err := root.ExecuteContext(ctx); err != nil {
@@ -2092,11 +2103,13 @@ type markJSON struct {
 
 // historyTrackJSON is the cached-track sub-object on a history row.
 type historyTrackJSON struct {
-	TrackID  string `json:"track_id"`
-	Title    string `json:"title,omitempty"`
-	Artist   string `json:"artist,omitempty"`
-	ArtistID string `json:"artist_id,omitempty"`
-	Album    string `json:"album,omitempty"`
+	TrackID    string `json:"track_id"`
+	Title      string `json:"title,omitempty"`
+	Artist     string `json:"artist,omitempty"`
+	ArtistID   string `json:"artist_id,omitempty"`
+	Album      string `json:"album,omitempty"`
+	ImageURL   string `json:"image_url,omitempty"`
+	DurationMS int64  `json:"duration_ms,omitempty"`
 }
 
 // historyRowJSON is one event in `spot history --json`.
@@ -2229,11 +2242,13 @@ Newest first.`,
 				}
 				if r.Track != nil {
 					row.Track = &historyTrackJSON{
-						TrackID:  r.Track.TrackID,
-						Title:    r.Track.Title,
-						Artist:   r.Track.Artist,
-						ArtistID: r.Track.ArtistID,
-						Album:    r.Track.Album,
+						TrackID:    r.Track.TrackID,
+						Title:      r.Track.Title,
+						Artist:     r.Track.Artist,
+						ArtistID:   r.Track.ArtistID,
+						Album:      r.Track.Album,
+						ImageURL:   r.Track.ImageURL,
+						DurationMS: r.Track.DurationMS,
 					}
 				}
 				out = append(out, row)

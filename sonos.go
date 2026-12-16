@@ -89,24 +89,9 @@ func PlayViaSonos(ctx context.Context, query, room string, opts ...PlayOption) e
 		return err
 	}
 
-	zones, err := ListSonosZones(ctx)
+	zone, err := zoneFor(ctx, room)
 	if err != nil {
 		return err
-	}
-	needle := strings.ToLower(room)
-	var zone *Zone
-	for i := range zones {
-		if strings.Contains(strings.ToLower(zones[i].Name), needle) {
-			zone = &zones[i]
-			break
-		}
-	}
-	if zone == nil {
-		names := make([]string, len(zones))
-		for i, z := range zones {
-			names[i] = z.Name
-		}
-		return fmt.Errorf("no Sonos zone matching %q; visible zones: %v", room, names)
 	}
 
 	cfg, err := lookupSpotifyService(ctx, zone.CoordinatorIP)
@@ -163,17 +148,38 @@ func PlayViaSonos(ctx context.Context, query, room string, opts ...PlayOption) e
 // human-readable name and coordinator IP. Used by every transport-control
 // helper below.
 func resolveSonosZone(ctx context.Context, room string) (name, ip string, err error) {
-	zones, err := ListSonosZones(ctx)
+	z, err := zoneFor(ctx, room)
 	if err != nil {
 		return "", "", err
 	}
+	return z.Name, z.CoordinatorIP, nil
+}
+
+// zoneFor finds the zone a caller named: the first zone whose coordinator's
+// name contains room, as these commands always did, else the group that a
+// room of that name is in. So a room that has joined another room's group
+// is still found, and the call goes to the group's coordinator.
+func zoneFor(ctx context.Context, room string) (*Zone, error) {
+	zones, err := ListSonosZones(ctx)
+	if err != nil {
+		return nil, err
+	}
 	needle := strings.ToLower(room)
-	for _, z := range zones {
-		if strings.Contains(strings.ToLower(z.Name), needle) {
-			return z.Name, z.CoordinatorIP, nil
+	for i := range zones {
+		if strings.Contains(strings.ToLower(zones[i].Name), needle) {
+			return &zones[i], nil
 		}
 	}
-	return "", "", fmt.Errorf("no Sonos zone matching %q", room)
+	h, err := loadTopology(ctx)
+	if err != nil {
+		return nil, err
+	}
+	r, err := h.FindRoom(room)
+	if err != nil {
+		return nil, fmt.Errorf("no Sonos zone matching %q; rooms: %s", room, strings.Join(h.RoomNames(), ", "))
+	}
+	c := h.GroupOf(r.UUID).coordinator()
+	return &Zone{Name: c.Name, CoordinatorIP: c.Host, UUID: c.UUID}, nil
 }
 
 // Pause pauses playback on the Sonos zone matching `room`.
@@ -375,10 +381,10 @@ func SetVolume(ctx context.Context, room string, level int) error {
 // zone via the Sonos app, then call CurrentTrack to see exactly what URI
 // and DIDL-Lite metadata Sonos itself generates.
 type CurrentTrack struct {
-	Zone         string
-	IP           string
-	URI          string
-	MetadataXML  string // raw, already-unescaped DIDL-Lite XML
+	Zone        string
+	IP          string
+	URI         string
+	MetadataXML string // raw, already-unescaped DIDL-Lite XML
 }
 
 // CurrentTrackFor returns the URI and DIDL-Lite metadata of whatever the
@@ -488,6 +494,11 @@ type Playback struct {
 	Position    string // hh:mm:ss
 	URI         string
 	AlbumArtURI string
+	// From Spotify, for a Spotify track: its id, its cover and its
+	// length in milliseconds.
+	TrackID    string
+	ImageURL   string
+	DurationMS int64
 }
 
 type didlLite struct {
@@ -504,22 +515,11 @@ type didlLite struct {
 // `room`. Combines GetTransportInfo (state) and GetPositionInfo (track and
 // position), then parses the DIDL-Lite metadata for title/artist/album.
 func NowPlaying(ctx context.Context, room string) (*Playback, error) {
-	zones, err := ListSonosZones(ctx)
+	z, err := zoneFor(ctx, room)
 	if err != nil {
 		return nil, err
 	}
-	needle := strings.ToLower(room)
-	var ip, name string
-	for _, z := range zones {
-		if strings.Contains(strings.ToLower(z.Name), needle) {
-			ip = z.CoordinatorIP
-			name = z.Name
-			break
-		}
-	}
-	if ip == "" {
-		return nil, fmt.Errorf("no Sonos zone matching %q", room)
-	}
+	ip, name := z.CoordinatorIP, z.Name
 
 	state, err := getTransportInfo(ctx, ip)
 	if err != nil {
@@ -553,14 +553,11 @@ func NowPlaying(ctx context.Context, room string) (*Playback, error) {
 	// (free) and fall back to the Spotify Web API on miss.
 	var info *trackInfo
 	if trackID != "" {
-		if cached, err := LookupTrack(ctx, trackID); err == nil && cached != nil {
-			info = cached
-		} else if enriched, err := lookupSpotifyTracks(ctx, []string{trackID}); err == nil {
-			if x, ok := enriched[trackID]; ok {
-				info = x
-				_ = CacheTrack(ctx, info, -1) // populate cache for future advances
-			}
-		}
+		info = tracksByID(ctx, []string{trackID})[trackID]
+		p.TrackID = trackID
+	}
+	if info != nil {
+		p.ImageURL, p.DurationMS = info.ImageURL, info.DurationMS
 	}
 	if p.Title == "" && info != nil {
 		p.Title = info.Title
@@ -830,6 +827,9 @@ type QueueTrack struct {
 	Artist string
 	Album  string
 	URI    string
+	// From Spotify, for a Spotify track.
+	ImageURL   string
+	DurationMS int64
 }
 
 // QueueListing is the playback queue plus the currently-playing position.
@@ -879,6 +879,9 @@ func ShowQueue(ctx context.Context, room string) (*QueueListing, error) {
 // URI. Returns "" for non-Spotify URIs.
 func extractSpotifyTrackID(uri string) string {
 	const prefix = "x-sonos-spotify:spotify:track:"
+	// A speaker reports the colons either plain or escaped, depending on
+	// how the track got into its queue.
+	uri = strings.ReplaceAll(strings.ReplaceAll(uri, "%3a", ":"), "%3A", ":")
 	if !strings.HasPrefix(uri, prefix) {
 		return ""
 	}
@@ -898,28 +901,21 @@ func extractSpotifyTrackID(uri string) string {
 func enrichQueueFromSpotify(ctx context.Context, tracks []QueueTrack) {
 	var ids []string
 	for _, t := range tracks {
-		if t.Title == "" {
-			if id := extractSpotifyTrackID(t.URI); id != "" {
-				ids = append(ids, id)
-			}
+		if id := extractSpotifyTrackID(t.URI); id != "" {
+			ids = append(ids, id)
 		}
 	}
 	if len(ids) == 0 {
 		return
 	}
-	enriched, err := lookupSpotifyTracks(ctx, ids)
-	if err != nil {
-		return
-	}
+	enriched := tracksByID(ctx, ids)
 	for i := range tracks {
-		if tracks[i].Title != "" {
+		info, ok := enriched[extractSpotifyTrackID(tracks[i].URI)]
+		if !ok {
 			continue
 		}
-		id := extractSpotifyTrackID(tracks[i].URI)
-		if id == "" {
-			continue
-		}
-		if info, ok := enriched[id]; ok {
+		tracks[i].ImageURL, tracks[i].DurationMS = info.ImageURL, info.DurationMS
+		if tracks[i].Title == "" {
 			tracks[i].Title = info.Title
 			tracks[i].Artist = info.Artist
 			tracks[i].Album = info.Album
@@ -1114,11 +1110,28 @@ func ipFromLocation(loc string) string {
 	if err != nil {
 		return ""
 	}
-	h, _, err := net.SplitHostPort(u.Host)
+	h, port, err := net.SplitHostPort(u.Host)
 	if err != nil {
 		return u.Host
 	}
+	if port != strconv.Itoa(sonosPort) {
+		// A speaker on another port (a test household): keep the port.
+		return u.Host
+	}
 	return h
+}
+
+// sonosHTTP is the client for every speaker call. A speaker that has gone
+// away must not hang a one-shot process.
+var sonosHTTP = &http.Client{Timeout: 8 * time.Second}
+
+// speakerURL is the address of a control path on a speaker. host is an IP
+// (port 1400, as every real speaker listens on) or host:port.
+func speakerURL(host, path string) string {
+	if _, _, err := net.SplitHostPort(host); err == nil {
+		return "http://" + host + path
+	}
+	return fmt.Sprintf("http://%s:%d%s", host, sonosPort, path)
 }
 
 // ---- ZoneGroupState parsing ----------------------------------------------
@@ -1147,6 +1160,9 @@ type zoneGroupMember struct {
 	UUID     string `xml:"UUID,attr"`
 	Location string `xml:"Location,attr"`
 	ZoneName string `xml:"ZoneName,attr"`
+	// Invisible is "1" for the second speaker of a stereo pair and for
+	// the surrounds of a home theatre: part of a room, not a room.
+	Invisible string `xml:"Invisible,attr"`
 }
 
 func getZoneGroupState(ctx context.Context, ip string) ([]zoneGroup, error) {
@@ -1189,9 +1205,9 @@ func getZoneGroupState(ctx context.Context, ip string) ([]zoneGroup, error) {
 //	              Override with SONOS_SN env var if needed.
 
 type spotifyOnSonos struct {
-	sid  int
-	typ  int
-	sn   int
+	sid int
+	typ int
+	sn  int
 }
 
 type listServicesEnvelope struct {
@@ -1331,20 +1347,19 @@ func playSpotifyOnSonos(ctx context.Context, ip string, info *trackInfo, cfg *sp
 
 func soapCall(ctx context.Context, ip, path, action, body string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, "POST",
-		fmt.Sprintf("http://%s:%d%s", ip, sonosPort, path),
-		strings.NewReader(body))
+		speakerURL(ip, path), strings.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Content-Type", `text/xml; charset="utf-8"`)
 	req.Header.Set("SOAPAction", `"`+action+`"`)
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := sonosHTTP.Do(req)
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
-	raw, err := io.ReadAll(resp.Body)
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if err != nil {
 		return nil, err
 	}

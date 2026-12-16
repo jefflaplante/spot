@@ -187,7 +187,8 @@ func History(ctx context.Context, f HistoryFilter) ([]HistoryRow, error) {
 	q := strings.Builder{}
 	q.WriteString(`
 		SELECT e.id, e.kind, e.track_id, e.artist_id, e.zone, e.source, e.occurred_at,
-		       t.id, t.title, t.artist_id, t.artist_name, t.album
+		       t.id, t.title, t.artist_id, t.artist_name, t.album,
+		       COALESCE(t.image_url, ''), COALESCE(t.duration_ms, 0)
 		  FROM events e
 		  LEFT JOIN tracks t ON t.id = e.track_id
 		 WHERE e.occurred_at >= ?
@@ -224,13 +225,15 @@ func History(ctx context.Context, f HistoryFilter) ([]HistoryRow, error) {
 	out := make([]HistoryRow, 0, limit)
 	for rows.Next() {
 		var (
-			r                                     HistoryRow
-			trackID, artistID, zone, source       sql.NullString
-			occurred                              int64
+			r                                           HistoryRow
+			trackID, artistID, zone, source             sql.NullString
+			occurred                                    int64
 			cachedID, title, cArtistID, cArtist, cAlbum sql.NullString
+			image                                       string
+			duration                                    int64
 		)
 		if err := rows.Scan(&r.ID, &r.Kind, &trackID, &artistID, &zone, &source, &occurred,
-			&cachedID, &title, &cArtistID, &cArtist, &cAlbum); err != nil {
+			&cachedID, &title, &cArtistID, &cArtist, &cAlbum, &image, &duration); err != nil {
 			return nil, fmt.Errorf("scan history: %w", err)
 		}
 		r.Zone = zone.String
@@ -243,6 +246,9 @@ func History(ctx context.Context, f HistoryFilter) ([]HistoryRow, error) {
 				ArtistID: cArtistID.String,
 				Artist:   cArtist.String,
 				Album:    cAlbum.String,
+
+				ImageURL:   image,
+				DurationMS: duration,
 			}
 		} else if trackID.Valid && trackID.String != "" {
 			// No cache hit — return a stub so callers see the ID.
