@@ -43,13 +43,13 @@ type pluginViewDef struct {
 }
 
 var pluginViews = []pluginViewDef{
-	{name: "now", title: "Now playing", desc: "The track playing, with transport, like and volume.", span: 2, column: 1, draw: viewNow},
+	{name: "now", title: "Now playing", desc: "The track playing, with transport, like and volume.", span: 1, column: 1, draw: viewNow},
 	{name: "now_compact", title: "Now playing", desc: "The track playing in one row, for the Home page.", column: 1, draw: viewNowCompact},
-	{name: "rooms", title: "Rooms", desc: "Every room with its volume, and the other speakers in reach.", span: 2, column: 2, draw: viewRooms},
-	{name: "next", title: "Up next", desc: "The queue after the track playing.", span: 2, column: 3, draw: viewNext},
-	{name: "foryou", title: "For you", desc: "Daily, Fresh and the playlist drafts.", span: 2, column: 3, draw: viewForYou},
-	{name: "recent", title: "Recently", desc: "What was played here lately.", span: 2, column: 1, draw: viewRecent},
-	{name: "limits", title: "The agent and music", desc: "What the agent may do with the music, and what it did.", span: 2, column: 2, draw: viewLimits},
+	{name: "rooms", title: "Rooms", desc: "Every room with its volume, and the other speakers in reach.", span: 1, column: 2, draw: viewRooms},
+	{name: "next", title: "Up next", desc: "The queue after the track playing.", span: 1, column: 3, draw: viewNext},
+	{name: "foryou", title: "For you", desc: "Daily, Fresh and the playlist drafts.", span: 1, column: 3, draw: viewForYou},
+	{name: "recent", title: "Recently", desc: "What was played here lately.", span: 1, column: 1, draw: viewRecent},
+	{name: "limits", title: "The agent and music", desc: "What the agent may do with the music, and what it did.", span: 1, column: 2, draw: viewLimits},
 	{name: "rooms_sheet", title: "Rooms", desc: "Choose the rooms that play, or move the music.", sheet: true, draw: viewRoomsSheet},
 	{name: "draft", title: "Draft", desc: "One playlist draft and its tracks.", sheet: true, draw: viewDraft},
 }
