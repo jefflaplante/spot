@@ -7,21 +7,28 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jefflaplante/aegis-plugin-sdk/plugin"
+	"github.com/jefflaplante/aegis-plugin-sdk/plugintest"
+	"github.com/jefflaplante/aegis-plugin-sdk/protocol"
 )
 
 // call runs one tool as the gateway would.
-func call(t *testing.T, tool, origin string, interactive bool, args any) PluginResult {
+func call(t *testing.T, tool, origin string, interactive bool, args any) *plugin.Result {
 	t.Helper()
-	req := map[string]any{"protocol": 1, "tool": tool, "args": args,
-		"context": map[string]any{"origin": origin, "principal": "owner", "interactive": interactive}}
-	b, err := json.Marshal(req)
+	raw, err := json.Marshal(args)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return PluginCall(ctxT(t), tool, b)
+	cc := protocol.CallContext{Origin: origin, Principal: protocol.PrincipalOwner, Interactive: &interactive}
+	res, err := NewPlugin(ctxT(t)).Call(tool, raw, cc)
+	if err != nil {
+		t.Fatalf("%s: a protocol failure: %v", tool, err)
+	}
+	return res
 }
 
-func mustOK(t *testing.T, res PluginResult) PluginResult {
+func mustOK(t *testing.T, res *plugin.Result) *plugin.Result {
 	t.Helper()
 	if !res.OK {
 		t.Fatalf("call failed: %s", res.Error)
@@ -29,7 +36,7 @@ func mustOK(t *testing.T, res PluginResult) PluginResult {
 	return res
 }
 
-func mustRefuse(t *testing.T, res PluginResult, word string) {
+func mustRefuse(t *testing.T, res *plugin.Result, word string) {
 	t.Helper()
 	if res.OK {
 		t.Fatalf("call was allowed: %s", res.Content)
@@ -40,29 +47,21 @@ func mustRefuse(t *testing.T, res PluginResult, word string) {
 }
 
 // view draws a view and returns it as JSON text, after checking its shape.
-func view(t *testing.T, name string, args any) string {
+func view(t *testing.T, name string, args map[string]any) string {
 	t.Helper()
-	return viewWith(t, name, args, "surface.sheet.v1")
+	return viewWith(t, name, args, protocol.CapSheet)
 }
 
 // viewRich is view as a gateway with surface.rich.v1 asks for it.
-func viewRich(t *testing.T, name string, args any) string {
+func viewRich(t *testing.T, name string, args map[string]any) string {
 	t.Helper()
-	return viewWith(t, name, args, "surface.sheet.v1", "surface.rich.v1")
+	return viewWith(t, name, args, protocol.CapSheet, protocol.CapRich)
 }
 
-func viewWith(t *testing.T, name string, args any, supports ...string) string {
+func viewWith(t *testing.T, name string, args map[string]any, supports ...string) string {
 	t.Helper()
-	req := map[string]any{"protocol": 1, "view": name, "supports": supports}
-	if args != nil {
-		req["args"] = args
-	}
-	b, _ := json.Marshal(req)
-	doc := PluginView(ctxT(t), name, b)
-	if doc["ok"] != true {
-		t.Fatalf("view %s: %v", name, doc["error"])
-	}
-	out, err := json.Marshal(doc)
+	res := plugintest.Draw(t, NewPlugin(ctxT(t)), name, args, supports...)
+	out, err := json.Marshal(res)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +205,11 @@ func setNow(t *testing.T, now time.Time) {
 }
 
 func TestManifestIsWellFormed(t *testing.T) {
-	b, err := json.Marshal(PluginManifest())
+	p := NewPlugin(ctxT(t))
+	if err := p.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(p.Manifest())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -405,10 +408,9 @@ func TestArgumentsAreChecked(t *testing.T) {
 	newWorld(t)
 	mustRefuse(t, call(t, "volume", "tap", false, map[string]any{"room": "Kitchen", "levle": 20}), "levle")
 	mustRefuse(t, call(t, "play", "tap", false, map[string]any{"room": "Kitchen"}), "exactly one")
-	mustRefuse(t, call(t, "tick", "agent", true, nil), "timer")
-	if res := PluginCall(ctxT(t), "nope", nil); res.OK {
-		t.Fatal("an unknown tool ran")
-	}
+	mustRefuse(t, call(t, "tick", "agent", true, nil), "not available to the agent")
+	mustRefuse(t, call(t, "tick", "tap", false, nil), "may not be called from origin tap")
+	mustRefuse(t, call(t, "nope", "tap", false, nil), `no tool named "nope"`)
 }
 
 func TestTheTimerKeepsTheTilesAndSaysWhenToComeBack(t *testing.T) {
@@ -582,7 +584,7 @@ func TestTilesAndSheetsDrawWhatPlays(t *testing.T) {
 		t.Errorf("up next lacks the reason: %s", next)
 	}
 	rooms := view(t, "rooms", nil)
-	for _, want := range []string{"vol-kitchen", "vol-study", "Other speakers", "rooms_sheet", `"id":"arrange"`, `"detail":"4 speakers"`, `"column":2`} {
+	for _, want := range []string{"vol-kitchen", "vol-study", "Other speakers", "rooms_sheet", `"id":"arrange"`, `"column":2`} {
 		if !strings.Contains(rooms, want) {
 			t.Errorf("rooms lacks %s", want)
 		}

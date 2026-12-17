@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+
+	"github.com/jefflaplante/aegis-plugin-sdk/scene"
 )
 
 // The views for picking music: the Your music and Find music tiles, and
@@ -16,20 +18,22 @@ func (v *viewCall) aim(ctx context.Context) aim {
 }
 
 // playsOn says where music starts and opens the sheet that changes it.
-// Where sheets are not opened it is a line of text.
+// It lays out its own plain forms: a row that says what it opens where
+// sheets are opened, and a line of text where they are not (the SDK would
+// leave the line out with the button).
 func (v *viewCall) playsOn(ctx context.Context, id string) node {
 	a := v.aim(ctx)
 	label := "Choose where to play…"
 	if a.ok() {
 		label = "Plays on " + a.text()
 	}
-	sheet := node{"view": "target_sheet", "args": node{"from": id}}
+	args := node{"from": id}
 	switch {
-	case v.sheets && v.rich:
-		return node{"type": "action", "action_id": id, "label": label, "icon": "speaker", "grow": 1, "sheet": sheet}
-	case v.sheets:
-		return node{"type": "list", "id": id, "items": []node{
-			{"id": "where", "title": label, "subtitle": "Choose the room or device", "sheet": sheet}}}
+	case v.Sheets() && v.Rich():
+		return scene.With(scene.SheetButton(id, label, "target_sheet", args), "icon", "speaker", "grow", 1)
+	case v.Sheets():
+		return scene.List(id, scene.With(scene.Item("where", label), "subtitle", "Choose the room or device",
+			"sheet", scene.Sheet("target_sheet", args)))
 	}
 	return text(label, "style", "caption", "tone", "muted")
 }
@@ -39,12 +43,9 @@ func (v *viewCall) playsOn(ctx context.Context, id string) node {
 // it somewhere else.
 func (v *viewCall) pickActions() (actions []node, leading, menu []string) {
 	actions = []node{
-		{"id": "play", "label": "Play", "icon": "check", "tone": "accent", "effect": "keep",
-			"plugin": node{"tool": "play", "args": node{"uri": "{{item.ref}}", "replace": true}}},
-		{"id": "next", "label": "Play next", "icon": "pin", "effect": "keep",
-			"plugin": node{"tool": "queue", "args": node{"action": "add", "uri": "{{item.ref}}", "next": true}}},
-		{"id": "queue", "label": "Add to queue", "icon": "clock", "effect": "keep",
-			"plugin": node{"tool": "queue", "args": node{"action": "add", "uri": "{{item.ref}}"}}},
+		scene.RowAction("play", "Play", "check", "accent", "keep", "play", node{"uri": "{{item.ref}}", "replace": true}),
+		scene.RowAction("next", "Play next", "pin", "", "keep", "queue", node{"action": "add", "uri": "{{item.ref}}", "next": true}),
+		scene.RowAction("queue", "Add to queue", "clock", "", "keep", "queue", node{"action": "add", "uri": "{{item.ref}}"}),
 	}
 	menu = []string{"next", "queue"}
 	var opts []node
@@ -61,8 +62,8 @@ func (v *viewCall) pickActions() (actions []node, leading, menu []string) {
 		}
 	}
 	if len(opts) > 0 {
-		actions = append(actions, node{"id": "on", "label": "Play on…", "icon": "reply", "effect": "keep", "options": opts,
-			"plugin": node{"tool": "play", "args": node{"uri": "{{item.ref}}", "replace": true}}})
+		actions = append(actions, scene.With(scene.RowAction("on", "Play on…", "reply", "", "keep", "play",
+			node{"uri": "{{item.ref}}", "replace": true}), "options", opts))
 		menu = append(menu, "on")
 	}
 	return actions, []string{"play", "next"}, menu
@@ -71,18 +72,22 @@ func (v *viewCall) pickActions() (actions []node, leading, menu []string) {
 // askWhere is the sheet a pick opens when nothing says where music
 // plays: the rooms, each of which plays the pick there.
 func askWhere(uri, name string) node {
-	return node{"view": "target_sheet", "args": node{"play": uri, "name": name}}
+	return scene.Sheet("target_sheet", node{"play": uri, "name": name})
 }
 
 // pickList is a list of picks: a tap plays one, an artist opens its
-// sheet. With asks, a row opens the sheet that asks where to play it.
+// sheet. With asks, a row opens the sheet that asks where to play it. A
+// gateway that opens no sheets gets rows a tap plays, artists too, so the
+// rows are laid out here for it rather than left without a tap.
 func (v *viewCall) pickList(ctx context.Context, id string, picks []Pick, rows int, empty string) node {
-	asks := v.sheets && !v.aim(ctx).ok()
+	asks := v.Sheets() && !v.aim(ctx).ok()
 	items := []node{}
 	for _, p := range picks {
 		_, pid := uriKind(p.URI)
 		it := node{"id": p.Kind[:1] + "-" + pid, "ref": p.URI, "title": p.Name, "subtitle": p.caption(), "tap": "play"}
-		if v.rich && p.Image != "" {
+		if p.Image != "" {
+			// A gateway that does not draw thumbnails is sent the row
+			// without it.
 			alt := "Cover of " + p.Name
 			if p.Kind == "artist" {
 				alt = "Picture of " + p.Name
@@ -90,9 +95,9 @@ func (v *viewCall) pickList(ctx context.Context, id string, picks []Pick, rows i
 			it["image"] = node{"url": p.Image, "alt": alt}
 		}
 		switch {
-		case p.Kind == "artist" && v.sheets:
+		case p.Kind == "artist" && v.Sheets():
 			delete(it, "tap")
-			it["sheet"] = node{"view": "artist", "args": node{"id": pid, "name": p.Name}}
+			it["sheet"] = scene.Sheet("artist", node{"id": pid, "name": p.Name})
 		case asks:
 			delete(it, "tap")
 			it["sheet"] = askWhere(p.URI, p.Name)
@@ -100,7 +105,7 @@ func (v *viewCall) pickList(ctx context.Context, id string, picks []Pick, rows i
 		items = append(items, it)
 	}
 	actions, leading, menu := v.pickActions()
-	out := node{"type": "list", "id": id, "items": items, "max_rows": rows, "actions": actions, "leading": leading, "menu": menu}
+	out := scene.With(scene.List(id, items...), "max_rows", rows, "actions", actions, "leading", leading, "menu", menu)
 	if empty != "" {
 		out["empty"] = empty
 	}
@@ -112,7 +117,7 @@ func (v *viewCall) pickList(ctx context.Context, id string, picks []Pick, rows i
 func viewMusic(ctx context.Context, v *viewCall) (string, node) {
 	sh := loadShelf(ctx)
 	if a := v.aim(ctx); a.ok() {
-		v.detail = clipText("On "+a.text(), 40)
+		v.Detail = clipText("On "+a.text(), 40)
 	}
 	if len(sh.Six) == 0 {
 		msg := "Your playlists and albums appear here once spot has read your library."
@@ -121,11 +126,14 @@ func viewMusic(ctx context.Context, v *viewCall) (string, node) {
 		}
 		return "", stack("v", 10, text(msg, "tone", "muted"), v.playsOn(ctx, "aim-music"))
 	}
+	// The six covers are buttons with pictures, which only a gateway with
+	// the rich additions draws: any other is given them as rows, laid out
+	// here.
 	var body node
-	if v.rich {
+	if v.Rich() {
 		// Six covers: a tap plays one where the tile says, or asks where
 		// when nothing says.
-		asks := v.sheets && !v.aim(ctx).ok()
+		asks := v.Sheets() && !v.aim(ctx).ok()
 		var cards []node
 		for _, p := range sh.Six {
 			_, pid := uriKind(p.URI)
@@ -133,7 +141,7 @@ func viewMusic(ctx context.Context, v *viewCall) (string, node) {
 			if asks {
 				card["sheet"] = askWhere(p.URI, p.Name)
 			} else {
-				card["plugin"] = node{"tool": "play", "args": node{"uri": p.URI, "replace": true}}
+				card["plugin"] = scene.Call("play", node{"uri": p.URI, "replace": true})
 			}
 			if p.Image != "" {
 				card["image"] = node{"url": p.Image, "alt": "Cover of " + p.Name}
@@ -147,20 +155,20 @@ func viewMusic(ctx context.Context, v *viewCall) (string, node) {
 			}
 			cards = append(cards, stack("v", 2, card, text(caption, "style", "caption", "tone", "muted")))
 		}
-		body = node{"type": "grid", "columns": 3, "gap": 10, "children": cards}
+		body = scene.With(scene.Grid(3, cards...), "gap", 10)
 	} else {
 		body = v.pickList(ctx, "shelf", sh.Six, shelfSize, "")
 	}
 	var more node
 	switch {
-	case v.sheets && v.rich:
-		more = node{"type": "action", "action_id": "more", "label": "More…", "sheet": node{"view": "library", "args": node{"from": "music"}}}
-	case v.sheets:
-		more = node{"type": "list", "id": "more", "items": []node{
-			{"id": "library", "title": "More…", "subtitle": "Every playlist and saved album", "sheet": node{"view": "library", "args": node{"from": "music"}}}}}
+	case v.Sheets() && v.Rich():
+		more = scene.SheetButton("more", "More…", "library", node{"from": "music"})
+	case v.Sheets():
+		more = scene.List("more", scene.With(scene.Item("library", "More…"), "subtitle", "Every playlist and saved album",
+			"sheet", scene.Sheet("library", node{"from": "music"})))
 	}
 	foot := stack("h", 10, more, v.playsOn(ctx, "aim-music"))
-	if !v.rich {
+	if !v.Rich() {
 		foot = stack("v", 6, more, v.playsOn(ctx, "aim-music"))
 	}
 	return "", stack("v", 12, body, foot)
@@ -186,9 +194,7 @@ func viewFind(ctx context.Context, v *viewCall) (string, node) {
 	st := loadFind(ctx)
 	// The field: a list with no rows, which is where a tile takes a line
 	// of typed text.
-	field := node{"type": "list", "id": "search", "items": []node{},
-		"compose": node{"placeholder": "Artist, album, playlist or track",
-			"plugin": node{"tool": "find", "args": node{"q": "{{input.text}}"}}}}
+	field := scene.With(scene.List("search"), "compose", scene.Compose("Artist, album, playlist or track", "find", node{"q": "{{input.text}}"}))
 	kids := []node{field}
 
 	// The last few searches, one tap each.
@@ -197,7 +203,7 @@ func viewFind(ctx context.Context, v *viewCall) (string, node) {
 		if i == 3 || strings.EqualFold(s, st.Query) {
 			continue
 		}
-		again = append(again, button("again-"+slug(s), clipText(s, 18), "find", node{"q": s}))
+		again = append(again, button("again-"+scene.Slug(s), clipText(s, 18), "find", node{"q": s}))
 	}
 	if st.Query != "" {
 		again = append(again, button("clear", "Clear", "find", node{"clear": true}, "tone", "muted"))
@@ -220,7 +226,7 @@ func viewFind(ctx context.Context, v *viewCall) (string, node) {
 		return "", stack("v", 10, kids...)
 	}
 
-	v.detail = clipText("“"+st.Query+"”", 40)
+	v.Detail = clipText("“"+st.Query+"”", 40)
 	found := false
 	group := func(label, id string, picks []Pick) {
 		if len(picks) == 0 {
@@ -238,7 +244,7 @@ func viewFind(ctx context.Context, v *viewCall) (string, node) {
 		for i := range st.Tracks {
 			t := &st.Tracks[i]
 			it := node{"id": "t-" + t.ID, "ref": "spotify:track:" + t.ID, "title": t.Title, "tap": "play"}
-			if v.sheets && !v.aim(ctx).ok() {
+			if v.Sheets() && !v.aim(ctx).ok() {
 				delete(it, "tap")
 				it["sheet"] = askWhere("spotify:track:"+t.ID, t.Title)
 			}
@@ -248,13 +254,13 @@ func viewFind(ctx context.Context, v *viewCall) (string, node) {
 			if t.DurationMS > 0 {
 				it["meta"] = clockMS(t.DurationMS)
 			}
-			v.thumb(it, t)
+			thumb(it, t)
 			items = append(items, it)
 		}
 		actions, leading, menu := v.pickActions()
 		kids = append(kids, text("Tracks", "style", "label"),
-			node{"type": "list", "id": "found-tracks", "items": items, "max_rows": len(items),
-				"actions": actions, "leading": leading, "menu": menu})
+			scene.With(scene.List("found-tracks", items...), "max_rows", len(items),
+				"actions", actions, "leading", leading, "menu", menu))
 	}
 	if !found {
 		kids = append(kids, text("Nothing found for “"+st.Query+"”.", "tone", "muted"))
@@ -280,7 +286,7 @@ func viewArtist(ctx context.Context, v *viewCall) (string, node) {
 	uri := "spotify:artist:" + a.ID
 	var head node
 	if p := loadFind(ctx).artist(a.ID); p != nil && p.Image != "" {
-		head = node{"type": "image", "url": p.Image, "alt": "Picture of " + name, "fit": "cover", "width": 112, "height": 112}
+		head = scene.With(scene.Image(p.Image, "Picture of "+name), "fit", "cover", "width", 112, "height", 112)
 	}
 	play := func(id, label, what string) node {
 		return button(id, label, "play", node{"what": what, "seed": uri, "replace": true}, "icon", "play")
@@ -299,7 +305,7 @@ func viewArtist(ctx context.Context, v *viewCall) (string, node) {
 		play("deeper", "Deeper cuts", "deeper"),
 		play("hole", "Rabbit hole from here", "rabbithole"),
 		play("mix", "A mix around "+clipText(name, 24), "mix"),
-		node{"type": "divider"},
+		scene.Divider(),
 		button("next", "Play top tracks next", "queue", node{"action": "add", "uri": uri, "next": true}, "icon", "plus"),
 		button("queue", "Add top tracks to the queue", "queue", node{"action": "add", "uri": uri}, "icon", "plus"))
 }
@@ -354,7 +360,7 @@ func viewTargetSheet(ctx context.Context, v *viewCall) (string, node) {
 				what = "With " + strings.Join(othersOf(g, r), ", ") + " · " + what
 			}
 			row := stack("h", 10,
-				pick("pick-"+slug(r.Name), label, node{"room": r.Name}, on),
+				pick("pick-"+scene.Slug(r.Name), label, node{"room": r.Name}, on),
 				stack("v", 2, text(r.Name, "weight", "medium"), text(what, "style", "caption", "tone", "muted")))
 			row["children"].([]node)[1]["grow"] = 1
 			row["align"] = "center"
@@ -371,7 +377,7 @@ func viewTargetSheet(ctx context.Context, v *viewCall) (string, node) {
 				label = "Plays here"
 			}
 			row := stack("h", 10,
-				pick("pick-dev-"+slug(d.Name), label, node{"device": d.Name}, on),
+				pick("pick-dev-"+scene.Slug(d.Name), label, node{"device": d.Name}, on),
 				stack("v", 2, text(d.Name, "weight", "medium"), text(deviceKind(d)+" · Spotify Connect", "style", "caption", "tone", "muted")))
 			row["children"].([]node)[1]["grow"] = 1
 			row["align"] = "center"
@@ -380,7 +386,7 @@ func viewTargetSheet(ctx context.Context, v *viewCall) (string, node) {
 		kids = append(kids, text(connectNote, "style", "caption", "tone", "muted"))
 	}
 
-	kids = append(kids, node{"type": "divider"})
+	kids = append(kids, scene.Divider())
 	def := strings.TrimSpace(v.cfg.DefaultRoom)
 	if def == "" {
 		kids = append(kids, text("No default room is set.", "weight", "medium"))

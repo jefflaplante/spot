@@ -209,7 +209,7 @@ func SetDefaultRoom(name string) error {
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 	case err != nil:
-		return fmt.Errorf("read %s: %w", path, err)
+		return local(fmt.Errorf("read %s: %w", path, err))
 	default:
 		if _, err := LoadConfig(); err != nil {
 			return fmt.Errorf("the config file has a mistake, so it was left alone: %w", err)
@@ -225,24 +225,24 @@ func SetDefaultRoom(name string) error {
 		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
+		return local(err)
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".config-*.json")
 	if err != nil {
-		return err
+		return local(err)
 	}
 	defer os.Remove(tmp.Name())
 	if _, err := tmp.Write(append(out, '\n')); err != nil {
 		tmp.Close()
-		return err
+		return local(err)
 	}
 	if err := tmp.Close(); err != nil {
-		return err
+		return local(err)
 	}
 	if err := os.Chmod(tmp.Name(), 0o600); err != nil {
-		return err
+		return local(err)
 	}
-	return os.Rename(tmp.Name(), path)
+	return local(os.Rename(tmp.Name(), path))
 }
 
 // toolTarget shows or sets where music starts when no room is named.

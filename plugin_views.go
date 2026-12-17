@@ -7,7 +7,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
+
+	"github.com/jefflaplante/aegis-plugin-sdk/plugin"
+	"github.com/jefflaplante/aegis-plugin-sdk/scene"
 )
 
 // The plugin's views: the tiles of the Music page and the sheets its rows
@@ -15,59 +17,61 @@ import (
 // never asks a speaker or Spotify for anything, so the gateway can draw
 // one at any time.
 
-type node = map[string]any
+// node is one node of a scene.
+type node = scene.Node
 
-// viewCall is one drawing of a view.
+// viewCall is one drawing of a view: what the SDK knows of it (the
+// gateway's capabilities, the header detail) and what spot reads for it.
 type viewCall struct {
+	*plugin.ViewCall
 	args   json.RawMessage
-	sheets bool // the gateway opens sheets from rows
-	// rich: the gateway takes row thumbnails, chips, icons and buttons
-	// that open sheets (its surface.rich.v1). Without it a view draws
-	// what every gateway takes.
-	rich bool
-	// detail is the short line for the tile's header, set by the draw.
-	detail string
 	cfg    Config
 	cfgErr error
 	state  *PluginState
 }
 
-type pluginViewDef struct {
-	name, title, desc string
-	sheet             bool
-	span              int
-	// column is where the tile stacks on a wide Music page: now playing
-	// over recently played, the rooms, what is next over what to play.
-	column int
-	draw   func(ctx context.Context, v *viewCall) (title string, root node)
-}
+// drawFunc draws a view. An empty title keeps the view's own.
+type drawFunc func(ctx context.Context, v *viewCall) (title string, root node)
 
-var pluginViews = []pluginViewDef{
-	{name: "now", title: "Now playing", desc: "The track playing, with transport, like and volume.", span: 1, column: 1, draw: viewNow},
-	{name: "now_compact", title: "Now playing", desc: "The track playing in one row, for the Home page.", column: 1, draw: viewNowCompact},
-	{name: "music", title: "Your music", desc: "Six playlists and albums as covers: a tap plays one. Also where music plays.", span: 1, column: 2, draw: viewMusic},
-	{name: "find", title: "Find music", desc: "Search Spotify and play a result with a tap.", span: 1, column: 1, draw: viewFind},
-	{name: "rooms", title: "Rooms", desc: "Every room with its volume, and the other speakers in reach.", span: 1, column: 2, draw: viewRooms},
-	{name: "next", title: "Up next", desc: "The queue after the track playing.", span: 1, column: 3, draw: viewNext},
-	{name: "foryou", title: "For you", desc: "Daily, Fresh and the playlist drafts.", span: 1, column: 3, draw: viewForYou},
-	{name: "recent", title: "Recently", desc: "What was played here lately.", span: 1, column: 1, draw: viewRecent},
-	{name: "limits", title: "The agent and music", desc: "What the agent may do with the music, and what it did.", span: 1, column: 2, draw: viewLimits},
-	{name: "rooms_sheet", title: "Rooms", desc: "Choose the rooms that play, or move the music.", sheet: true, draw: viewRoomsSheet},
-	{name: "draft", title: "Draft", desc: "One playlist draft and its tracks.", sheet: true, draw: viewDraft},
-	{name: "target_sheet", title: "Where music plays", desc: "Choose the room or device music starts on, and the default room.", sheet: true, draw: viewTargetSheet},
-	{name: "library", title: "Your music", desc: "Every playlist and saved album.", sheet: true, draw: viewLibrary},
-	{name: "artist", title: "Artist", desc: "Ways to start one artist's music.", sheet: true, draw: viewArtist},
-}
-
-// renderTiles draws every tile, for comparing before and after a call.
-func renderTiles(ctx context.Context) map[string]string {
-	out := map[string]string{}
-	for _, name := range tileViews {
-		doc := PluginView(ctx, name, []byte(`{"supports":["surface.sheet.v1"]}`))
-		b, _ := json.Marshal(doc)
-		out[name] = string(b)
+// The tiles stack on a wide Music page: now playing over recently
+// played, the rooms, what is next over what to play.
+func (s *server) views() []plugin.View {
+	return []plugin.View{
+		s.view(plugin.View{Name: "now", Title: "Now playing", Description: "The track playing, with transport, like and volume.", Span: 1, Column: 1}, viewNow),
+		s.view(plugin.View{Name: "now_compact", Title: "Now playing", Description: "The track playing in one row, for the Home page.", Column: 1}, viewNowCompact),
+		s.view(plugin.View{Name: "music", Title: "Your music", Description: "Six playlists and albums as covers: a tap plays one. Also where music plays.", Span: 1, Column: 2}, viewMusic),
+		s.view(plugin.View{Name: "find", Title: "Find music", Description: "Search Spotify and play a result with a tap.", Span: 1, Column: 1}, viewFind),
+		s.view(plugin.View{Name: "rooms", Title: "Rooms", Description: "Every room with its volume, and the other speakers in reach.", Span: 1, Column: 2}, viewRooms),
+		s.view(plugin.View{Name: "next", Title: "Up next", Description: "The queue after the track playing.", Span: 1, Column: 3}, viewNext),
+		s.view(plugin.View{Name: "foryou", Title: "For you", Description: "Daily, Fresh and the playlist drafts.", Span: 1, Column: 3}, viewForYou),
+		s.view(plugin.View{Name: "recent", Title: "Recently", Description: "What was played here lately.", Span: 1, Column: 1}, viewRecent),
+		s.view(plugin.View{Name: "limits", Title: "The agent and music", Description: "What the agent may do with the music, and what it did.", Span: 1, Column: 2}, viewLimits),
+		s.view(plugin.View{Name: "rooms_sheet", Title: "Rooms", Description: "Choose the rooms that play, or move the music.", Sheet: true}, viewRoomsSheet),
+		s.view(plugin.View{Name: "draft", Title: "Draft", Description: "One playlist draft and its tracks.", Sheet: true}, viewDraft),
+		s.view(plugin.View{Name: "target_sheet", Title: "Where music plays", Description: "Choose the room or device music starts on, and the default room.", Sheet: true}, viewTargetSheet),
+		s.view(plugin.View{Name: "library", Title: "Your music", Description: "Every playlist and saved album.", Sheet: true}, viewLibrary),
+		s.view(plugin.View{Name: "artist", Title: "Artist", Description: "Ways to start one artist's music.", Sheet: true}, viewArtist),
 	}
-	return out
+}
+
+// view gives a view its draw: from the state cache, the config and the
+// sheet's arguments as they came (a sheet reads them leniently, and draws
+// a note when what they name is gone).
+func (s *server) view(v plugin.View, draw drawFunc) plugin.View {
+	v.Draw = func(pv *plugin.ViewCall) (any, error) {
+		vc := &viewCall{ViewCall: pv}
+		if len(pv.Args) > 0 {
+			vc.args, _ = json.Marshal(pv.Args)
+		}
+		vc.cfg, vc.cfgErr = LoadConfig()
+		vc.state = loadPluginState(s.ctx)
+		title, root := draw(s.ctx, vc)
+		if title != "" {
+			pv.Title = title
+		}
+		return root, nil
+	}
+	return v
 }
 
 // changedViews names the tiles whose drawing differs, and with them the
@@ -93,86 +97,50 @@ func changedViews(before, after map[string]string) []string {
 
 // ---- small builders
 
-func text(value string, kv ...any) node {
-	return with(node{"type": "text", "value": value}, kv...)
-}
-
-func with(n node, kv ...any) node {
-	for i := 0; i+1 < len(kv); i += 2 {
-		n[kv[i].(string)] = kv[i+1]
-	}
-	return n
-}
+// text is a text node with more properties.
+func text(value string, kv ...any) node { return scene.With(scene.Text(value, ""), kv...) }
 
 func stack(axis string, gap int, children ...node) node {
-	kept := make([]node, 0, len(children))
-	for _, c := range children {
-		if c != nil {
-			kept = append(kept, c)
-		}
-	}
-	return node{"type": "stack", "axis": axis, "gap": gap, "children": kept}
+	return scene.With(scene.VStack(gap, children...), "axis", axis)
 }
 
 func button(id, label, tool string, args node, kv ...any) node {
-	return with(node{"type": "action", "action_id": id, "label": label,
-		"plugin": node{"tool": tool, "args": args}}, kv...)
+	return scene.With(scene.Button(id, label, tool, args), kv...)
 }
 
 func round(id, label, icon, tool string, args node, kv ...any) node {
-	return button(id, label, tool, args, append([]any{"icon", icon, "style", "round"}, kv...)...)
+	return scene.With(scene.RoundButton(id, label, icon, tool, args), kv...)
 }
 
-// slug makes a node id out of a name.
-func slug(name string) string {
-	var b strings.Builder
-	for _, r := range strings.ToLower(name) {
-		switch {
-		case r < 128 && (unicode.IsLetter(r) || unicode.IsDigit(r)):
-			b.WriteRune(r)
-		default:
-			b.WriteByte('-')
-		}
-	}
-	s := strings.Trim(b.String(), "-")
-	if s == "" {
-		s = "x"
-	}
-	if len(s) > 40 {
-		s = s[:40]
-	}
-	return s
-}
-
-// chip is a small boxed label; a plain label where chips are not drawn.
-func (v *viewCall) chip(value, tone string) node {
-	if !v.rich {
-		return text(value, "style", "label", "tone", tone)
-	}
-	return text(strings.ToUpper(value), "style", "chip", "tone", tone)
+// volumeSlider sets a volume with the volume tool when let go.
+func volumeSlider(id, label string, value int, tone string, args node) node {
+	args["level"] = "{{input.value}}"
+	return scene.With(scene.Slider(id, label, float64(clampInt(value, 0, 100)), 0, 100, 1, "volume", args), "tone", tone)
 }
 
 // chips is a row of chips for names, the first few and a count of the
-// rest: a row does not wrap.
+// rest: a row does not wrap. A gateway without chips is given the names
+// in one line, all of them, which says more than the chips made plain.
 func (v *viewCall) chips(names []string, tone string) node {
-	if !v.rich {
+	if !v.Rich() {
 		return text(strings.Join(names, " · "), "style", "label", "tone", tone)
 	}
 	const show = 3
 	var kids []node
 	for i, n := range names {
 		if i == show && len(names) > show+1 {
-			kids = append(kids, v.chip(fmt.Sprintf("+%d", len(names)-show), tone))
+			kids = append(kids, scene.Chip(fmt.Sprintf("+%d", len(names)-show), tone))
 			break
 		}
-		kids = append(kids, v.chip(n, tone))
+		kids = append(kids, scene.Chip(strings.ToUpper(n), tone))
 	}
 	return stack("h", 6, kids...)
 }
 
-// thumb gives a row its cover, where rows can have one.
-func (v *viewCall) thumb(it node, t *TrackView) {
-	if !v.rich || t == nil || t.ImageURL == "" {
+// thumb gives a row its cover. A gateway that does not draw thumbnails
+// is sent the row without it.
+func thumb(it node, t *TrackView) {
+	if t == nil || t.ImageURL == "" {
 		return
 	}
 	alt := "Cover of " + t.Album
@@ -197,23 +165,14 @@ func cover(t *TrackView, side int) node {
 	if t.Album == "" {
 		alt = "Cover of " + t.Title
 	}
-	return node{"type": "image", "url": t.ImageURL, "alt": alt, "fit": "cover", "width": side, "height": side}
+	return scene.With(scene.Image(t.ImageURL, alt), "fit", "cover", "width", side, "height", side)
 }
 
 func playhead(st *PluginState, t *TrackView) node {
-	if t == nil || t.DurationMS <= 0 || st.HeadAt.IsZero() {
+	if t == nil || st.HeadAt.IsZero() {
 		return nil
 	}
-	pos := st.HeadPos
-	if pos > t.DurationMS {
-		pos = t.DurationMS
-	}
-	if pos < 0 {
-		pos = 0
-	}
-	return node{"type": "progress", "value": float64(int(float64(pos)/float64(t.DurationMS)*1000)) / 1000,
-		"playhead": node{"position_ms": pos, "duration_ms": t.DurationMS, "playing": st.HeadPlaying,
-			"as_of": st.HeadAt.UTC().Format("2006-01-02T15:04:05Z")}}
+	return scene.Playhead(st.HeadPos, t.DurationMS, st.HeadPlaying, st.HeadAt)
 }
 
 func agentName(cfg Config) string {
@@ -287,9 +246,9 @@ func viewNow(ctx context.Context, v *viewCall) (string, node) {
 	}
 	kids = append(kids, v.chips(where, "accent"))
 	if g != nil {
-		v.detail = countWord(len(where), "room")
+		v.Detail = countWord(len(where), "room")
 	} else {
-		v.detail = deviceKind(d)
+		v.Detail = deviceKind(d)
 	}
 	if g != nil && source == "" {
 		if src := sourceFor(ctx, g.Coordinator, t.ID); src != nil && src.Label != "" {
@@ -342,21 +301,20 @@ func viewNow(ctx context.Context, v *viewCall) (string, node) {
 	}
 
 	var vol node
-	slider := node{"type": "slider", "id": "vol-now", "label": "Volume, " + strings.Join(where, " and "),
-		"value": clampInt(volume, 0, 100), "min": 0, "max": 100, "step": 1, "tone": "accent", "grow": 1}
+	slider := func(args node) node {
+		return scene.With(volumeSlider("vol-now", "Volume, "+strings.Join(where, " and "), volume, "accent", args), "grow", 1)
+	}
 	if g != nil {
-		slider["plugin"] = node{"tool": "volume", "args": node{"room": g.Coordinator, "group": true, "level": "{{input.value}}"}}
 		icon, label := "speaker", "Mute"
 		if muted {
 			icon, label = "speaker-mute", "Unmute"
 		}
 		vol = stack("h", 10,
 			round("mute", label, icon, "volume", node{"room": g.Coordinator, "group": true, "mute": !muted}, "tone", "muted"),
-			slider)
+			slider(node{"room": g.Coordinator, "group": true}))
 		vol["align"] = "center"
 	} else if d.Type != "Smartphone" {
-		slider["plugin"] = node{"tool": "volume", "args": node{"device": d.Name, "level": "{{input.value}}"}}
-		vol = slider
+		vol = slider(node{"device": d.Name})
 	}
 
 	head := stack("h", 12, cover(t, 112), info)
@@ -473,7 +431,7 @@ func viewRooms(ctx context.Context, v *viewCall) (string, node) {
 		for ri := range g.Rooms {
 			r := &g.Rooms[ri]
 			if !first {
-				kids = append(kids, node{"type": "divider"})
+				kids = append(kids, scene.Divider())
 			}
 			first = false
 			speakers++
@@ -498,7 +456,10 @@ func viewRooms(ctx context.Context, v *viewCall) (string, node) {
 				what += " · muted"
 			}
 			var head node
-			if v.rich {
+			// Laid out here for each kind of gateway: the speaker icons are
+			// action icons, which scene.Plain keeps but a gateway without
+			// the rich additions refuses.
+			if v.Rich() {
 				// A speaker, the room, and who it plays with in the accent.
 				name := text(title, "weight", "medium")
 				var also node
@@ -511,7 +472,7 @@ func viewRooms(ctx context.Context, v *viewCall) (string, node) {
 				if r.Muted {
 					icon = "speaker-mute"
 				}
-				head = stack("h", 8, node{"type": "icon", "name": icon, "size": "s", "tone": tone}, name, also, stateLabel(g.State))
+				head = stack("h", 8, scene.Icon(icon, "s", tone), name, also, stateLabel(g.State))
 				head["align"] = "center"
 			} else {
 				if with != "" {
@@ -527,31 +488,26 @@ func viewRooms(ctx context.Context, v *viewCall) (string, node) {
 				line["align"] = "center"
 			} else {
 				line = stack("h", 8, text(what, "style", "caption", "tone", "muted", "grow", 1),
-					button("here-"+slug(r.Name), "Play here", "target", node{"room": r.Name}))
+					button("here-"+scene.Slug(r.Name), "Play here", "target", node{"room": r.Name}))
 				line["align"] = "center"
 			}
 			kids = append(kids, stack("v", 2, head,
 				line,
-				node{"type": "slider", "id": "vol-" + slug(r.Name), "label": label, "value": clampInt(r.Volume, 0, 100),
-					"min": 0, "max": 100, "step": 1, "tone": tone,
-					"plugin": node{"tool": "volume", "args": node{"room": r.Name, "level": "{{input.value}}"}}}))
+				volumeSlider("vol-"+scene.Slug(r.Name), label, r.Volume, tone, node{"room": r.Name})))
 		}
 	}
-	v.detail = countWord(speakers, "speaker")
-	if v.sheets && v.rich {
+	v.Detail = countWord(speakers, "speaker")
+	if v.Sheets() && v.Rich() {
 		row := stack("h", 10,
-			node{"type": "action", "action_id": "move", "label": "Move music…", "icon": "move", "tone": "accent", "grow": 1,
-				"sheet": node{"view": "rooms_sheet", "args": node{"mode": "move"}}},
-			node{"type": "action", "action_id": "group", "label": "Group…", "icon": "group", "grow": 1,
-				"sheet": node{"view": "rooms_sheet", "args": node{"mode": "group"}}})
+			scene.With(scene.SheetButton("move", "Move music…", "rooms_sheet", node{"mode": "move"}), "icon", "move", "tone", "accent", "grow", 1),
+			scene.With(scene.SheetButton("group", "Group…", "rooms_sheet", node{"mode": "group"}), "icon", "group", "grow", 1))
 		kids = append(kids, row)
-	} else if v.sheets {
-		kids = append(kids, node{"type": "list", "id": "arrange", "items": []node{
-			{"id": "move", "title": "Move music…", "subtitle": "To other rooms, or to a phone or computer",
-				"sheet": node{"view": "rooms_sheet", "args": node{"mode": "move"}}},
-			{"id": "group", "title": "Group rooms…", "subtitle": "Choose the rooms that play together",
-				"sheet": node{"view": "rooms_sheet", "args": node{"mode": "group"}}},
-		}})
+	} else if v.Sheets() {
+		kids = append(kids, scene.List("arrange",
+			scene.With(scene.Item("move", "Move music…"), "subtitle", "To other rooms, or to a phone or computer",
+				"sheet", scene.Sheet("rooms_sheet", node{"mode": "move"})),
+			scene.With(scene.Item("group", "Group rooms…"), "subtitle", "Choose the rooms that play together",
+				"sheet", scene.Sheet("rooms_sheet", node{"mode": "group"}))))
 	}
 	kids = append(kids, text("Other speakers", "style", "label"))
 	for i := range h.Connect {
@@ -562,7 +518,7 @@ func viewRooms(ctx context.Context, v *viewCall) (string, node) {
 		} else if d.Active {
 			what = "Spotify Connect · active"
 		}
-		id := slug(d.Name)
+		id := scene.Slug(d.Name)
 		row := stack("h", 8,
 			stack("v", 2, text(d.Name+" ("+deviceKind(d)+")", "weight", "medium"), text(what, "style", "caption", "tone", "muted")))
 		row["children"].([]node)[0]["grow"] = 1
@@ -574,9 +530,7 @@ func viewRooms(ctx context.Context, v *viewCall) (string, node) {
 		row["align"] = "center"
 		kids = append(kids, row)
 		if d.Type != "Smartphone" {
-			kids = append(kids, node{"type": "slider", "id": "dev-vol-" + id, "label": d.Name + " volume",
-				"value": clampInt(d.Volume, 0, 100), "min": 0, "max": 100, "step": 1, "tone": "muted",
-				"plugin": node{"tool": "volume", "args": node{"device": d.Name, "level": "{{input.value}}"}}})
+			kids = append(kids, volumeSlider("dev-vol-"+id, d.Name+" volume", d.Volume, "muted", node{"device": d.Name}))
 		}
 	}
 	if len(h.Connect) == 0 {
@@ -615,7 +569,7 @@ func viewRoomsSheet(ctx context.Context, v *viewCall) (string, node) {
 				label = "Take out " + name
 			}
 			row := stack("h", 10,
-				button("room-"+slug(name), label, "rooms_set", node{"toggle": name, "from": g.Coordinator}, "style", "square", "on", in),
+				button("room-"+scene.Slug(name), label, "rooms_set", node{"toggle": name, "from": g.Coordinator}, "style", "square", "on", in),
 				text(name, "grow", 1))
 			row["align"] = "center"
 			kids = append(kids, row)
@@ -638,12 +592,12 @@ func viewRoomsSheet(ctx context.Context, v *viewCall) (string, node) {
 		if g != nil && len(g.Rooms) == 1 && g.has(r.UUID) {
 			continue
 		}
-		kids = append(kids, button("to-"+slug(name), name, "rooms_move", node{"to": name}, "icon", "move"))
+		kids = append(kids, button("to-"+scene.Slug(name), name, "rooms_move", node{"to": name}, "icon", "move"))
 	}
 	if g != nil {
 		for i := range h.Connect {
 			c := &h.Connect[i]
-			kids = append(kids, button("to-dev-"+slug(c.Name), c.Name+" ("+deviceKind(c)+")", "rooms_move", node{"to": c.Name}, "icon", "move"))
+			kids = append(kids, button("to-dev-"+scene.Slug(c.Name), c.Name+" ("+deviceKind(c)+")", "rooms_move", node{"to": c.Name}, "icon", "move"))
 		}
 		kids = append(kids, text(connectNote, "style", "caption", "tone", "muted"))
 	}
@@ -671,7 +625,7 @@ func viewNext(ctx context.Context, v *viewCall) (string, node) {
 		if g != nil && g.Source == "" && len(st.ConnectQueue) > 0 {
 			return "", v.spotifyQueue(st)
 		}
-		return "", node{"type": "list", "id": "queue", "empty": "Nothing queued.", "items": []node{}}
+		return "", scene.With(scene.List("queue"), "empty", "Nothing queued.")
 	}
 	var src *playSource
 	if g.Track != nil {
@@ -704,7 +658,7 @@ func viewNext(ctx context.Context, v *viewCall) (string, node) {
 		if t.DurationMS > 0 {
 			it["meta"] = clockMS(t.DurationMS)
 		}
-		v.thumb(it, t)
+		thumb(it, t)
 		if t.ID != "" {
 			it["ref"] = strconv.Itoa(i+1) + ":" + t.ID
 		} else {
@@ -720,20 +674,17 @@ func viewNext(ctx context.Context, v *viewCall) (string, node) {
 		items = append(items, it)
 	}
 	room := g.Coordinator
-	v.detail = room
+	v.Detail = room
 	if len(g.Rooms) > 1 {
-		v.detail = room + " group"
+		v.Detail = room + " group"
 	}
-	list := node{"type": "list", "id": "queue", "empty": "Nothing queued.", "max_rows": show, "items": items,
-		"actions": []node{
-			{"id": "remove", "label": "Remove", "icon": "trash", "tone": "crit", "effect": "remove",
-				"plugin": node{"tool": "queue", "args": node{"action": "remove", "room": room, "at": "{{item.ref}}"}}},
-			{"id": "jump", "label": "Play now", "icon": "check", "tone": "accent", "effect": "keep",
-				"plugin": node{"tool": "queue", "args": node{"action": "jump", "room": room, "at": "{{item.ref}}"}}},
-			{"id": "upnext", "label": "Play next", "icon": "pin", "effect": "keep",
-				"plugin": node{"tool": "queue", "args": node{"action": "play_next", "room": room, "at": "{{item.ref}}"}}},
+	list := scene.With(scene.List("queue", items...), "empty", "Nothing queued.", "max_rows", show,
+		"actions", []node{
+			scene.RowAction("remove", "Remove", "trash", "crit", "remove", "queue", node{"action": "remove", "room": room, "at": "{{item.ref}}"}),
+			scene.RowAction("jump", "Play now", "check", "accent", "keep", "queue", node{"action": "jump", "room": room, "at": "{{item.ref}}"}),
+			scene.RowAction("upnext", "Play next", "pin", "", "keep", "queue", node{"action": "play_next", "room": room, "at": "{{item.ref}}"}),
 		},
-		"trailing": []string{"remove"}, "leading": []string{"jump", "upnext"}}
+		"trailing", []string{"remove"}, "leading", []string{"jump", "upnext"})
 	var foot []string
 	if more := len(q.Tracks) - q.Position - len(items); more > 0 {
 		foot = append(foot, fmt.Sprintf("%d more", more))
@@ -773,11 +724,11 @@ func (v *viewCall) spotifyQueue(st *PluginState) node {
 		if t.DurationMS > 0 {
 			it["meta"] = clockMS(t.DurationMS)
 		}
-		v.thumb(it, t)
+		thumb(it, t)
 		items = append(items, it)
 	}
-	v.detail = "Spotify's queue"
-	list := node{"type": "list", "id": "queue", "empty": "Nothing queued.", "max_rows": connectQueueMax, "items": items}
+	v.Detail = "Spotify's queue"
+	list := scene.With(scene.List("queue", items...), "empty", "Nothing queued.", "max_rows", connectQueueMax)
 	note := "Spotify's queue"
 	if st.ConnectQueueDevice != "" {
 		note += " on " + st.ConnectQueueDevice
@@ -809,17 +760,17 @@ func viewForYou(ctx context.Context, v *viewCall) (string, node) {
 		caption := fmt.Sprintf("%s %s · %d tracks", madeWord, b.BuiltAt.Local().Format("Mon 3:04 PM"), len(b.Tracks))
 		if b.Note != "" {
 			caption = fmt.Sprintf("%s · %d tracks", b.Note, len(b.Tracks))
-		} else if v.rich {
+		} else if v.Rich() {
 			// When it was made is in the tile's header.
 			caption = countWord(len(b.Tracks), "track")
-			if v.detail == "" {
-				v.detail = madeWord + " " + b.BuiltAt.Local().Format("Mon 3:04 PM")
+			if v.Detail == "" {
+				v.Detail = madeWord + " " + b.BuiltAt.Local().Format("Mon 3:04 PM")
 			}
 		}
 		var img node
 		for i := range b.Tracks {
 			if b.Tracks[i].ImageURL != "" {
-				img = node{"type": "image", "url": b.Tracks[i].ImageURL, "alt": "Cover of " + title, "fit": "cover"}
+				img = scene.With(scene.Image(b.Tracks[i].ImageURL, "Cover of "+title), "fit", "cover")
 				break
 			}
 		}
@@ -836,7 +787,7 @@ func viewForYou(ctx context.Context, v *viewCall) (string, node) {
 		kids = append(kids, text("Could not make today's lists: "+why, "tone", "warn"))
 	}
 	drafts, _ := ListDrafts(ctx)
-	if v.rich && v.sheets {
+	if v.Rich() && v.Sheets() {
 		// Every draft is a card beside Daily and Fresh: its first cover,
 		// its name, and buttons to play it and to open it.
 		for i, d := range drafts {
@@ -847,14 +798,13 @@ func viewForYou(ctx context.Context, v *viewCall) (string, node) {
 			var img node
 			for j := range d.Tracks {
 				if d.Tracks[j].ImageURL != "" {
-					img = node{"type": "image", "url": d.Tracks[j].ImageURL, "alt": "Cover of " + d.Name, "fit": "cover"}
+					img = scene.With(scene.Image(d.Tracks[j].ImageURL, "Cover of "+d.Name), "fit", "cover")
 					break
 				}
 			}
 			row := stack("h", 8,
 				button("play-d"+ref, "Play", "play", node{"draft": ref, "replace": true}, "icon", "play", "grow", 1),
-				node{"type": "action", "action_id": "open-d" + ref, "label": "Open…", "grow": 1,
-					"sheet": node{"view": "draft", "args": node{"id": d.ID}}})
+				scene.With(scene.SheetButton("open-d"+ref, "Open…", "draft", node{"id": d.ID}), "grow", 1))
 			cards = append(cards, stack("v", 4, img,
 				text(d.Name, "weight", "medium"),
 				text("Draft · "+countWord(len(d.Tracks), "track"), "style", "caption", "tone", "muted"),
@@ -863,7 +813,7 @@ func viewForYou(ctx context.Context, v *viewCall) (string, node) {
 		drafts = nil
 	}
 	if len(cards) > 0 {
-		kids = append(kids, node{"type": "grid", "columns": 2, "gap": 12, "children": cards})
+		kids = append(kids, scene.Grid(2, cards...))
 	}
 	if len(drafts) > 0 {
 		var items []node
@@ -876,16 +826,14 @@ func viewForYou(ctx context.Context, v *viewCall) (string, node) {
 			if d.Why != "" {
 				it["preview"] = d.Why
 			}
-			if v.sheets {
-				it["sheet"] = node{"view": "draft", "args": node{"id": d.ID}}
-			}
+			// A gateway that opens no sheets is sent the row without it.
+			it["sheet"] = scene.Sheet("draft", node{"id": d.ID})
 			items = append(items, it)
 		}
 		kids = append(kids, text("Drafts", "style", "label"),
-			node{"type": "list", "id": "drafts", "items": items,
-				"actions": []node{{"id": "play", "label": "Play", "icon": "check", "tone": "accent", "effect": "keep",
-					"plugin": node{"tool": "play", "args": node{"draft": "{{item.ref}}", "replace": true}}}},
-				"leading": []string{"play"}})
+			scene.With(scene.List("drafts", items...),
+				"actions", []node{scene.RowAction("play", "Play", "check", "accent", "keep", "play", node{"draft": "{{item.ref}}", "replace": true})},
+				"leading", []string{"play"}))
 	}
 	if len(kids) == 0 {
 		return "", text("Daily and Fresh are made each morning at six. Drafts appear here when one is started.", "tone", "muted")
@@ -937,10 +885,9 @@ func viewDraft(ctx context.Context, v *viewCall) (string, node) {
 		}
 		items = append(items, it)
 	}
-	kids = append(kids, node{"type": "list", "id": "tracks", "empty": "No tracks yet.", "max_rows": 50, "items": items,
-		"actions": []node{{"id": "drop", "label": "Remove", "icon": "trash", "tone": "crit", "effect": "remove",
-			"plugin": node{"tool": "draft", "args": node{"action": "drop", "draft": ref, "track": "{{item.ref}}"}}}},
-		"trailing": []string{"drop"}})
+	kids = append(kids, scene.With(scene.List("tracks", items...), "empty", "No tracks yet.", "max_rows", 50,
+		"actions", []node{scene.RowAction("drop", "Remove", "trash", "crit", "remove", "draft", node{"action": "drop", "draft": ref, "track": "{{item.ref}}"})},
+		"trailing", []string{"drop"}))
 	return d.Name, stack("v", 10, kids...)
 }
 
@@ -994,7 +941,7 @@ func viewRecent(ctx context.Context, v *viewCall) (string, node) {
 	}
 	verdicts, _ := dailyFeedbackVerdicts(ctx, ids)
 
-	v.detail = "From spot's history"
+	v.Detail = "From spot's history"
 	items := []node{}
 	for _, r := range order {
 		t := r.first.Track
@@ -1021,10 +968,9 @@ func viewRecent(ctx context.Context, v *viewCall) (string, node) {
 		}
 		items = append(items, it)
 	}
-	return "", node{"type": "list", "id": "history", "empty": "Nothing played yet.", "items": items,
-		"actions": []node{{"id": "queue", "label": "Queue", "icon": "pin", "tone": "accent", "effect": "keep",
-			"plugin": node{"tool": "queue", "args": node{"action": "add", "query": "spotify:track:{{item.ref}}"}}}},
-		"leading": []string{"queue"}}
+	return "", scene.With(scene.List("history", items...), "empty", "Nothing played yet.",
+		"actions", []node{scene.RowAction("queue", "Queue", "pin", "accent", "keep", "queue", node{"action": "add", "query": "spotify:track:{{item.ref}}"})},
+		"leading", []string{"queue"})
 }
 
 // neverAgain reports whether a verdict keeps a track out of every list.
@@ -1058,7 +1004,7 @@ func viewLimits(ctx context.Context, v *viewCall) (string, node) {
 			row("Rooms "+lowerFirst(name)+" may use", rooms),
 			text("Music starts only when you ask for it in a conversation. Deleting a playlist always needs your yes.", "style", "caption", "tone", "muted"))
 	}
-	kids = append(kids, node{"type": "divider"}, text("What "+lowerFirst(name)+" did", "style", "label"))
+	kids = append(kids, scene.Divider(), text("What "+lowerFirst(name)+" did", "style", "label"))
 	actions, _ := RecentActions(ctx, 8)
 	if len(actions) == 0 {
 		kids = append(kids, text("Nothing yet.", "tone", "muted"))

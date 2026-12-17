@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"io"
 	"os"
 	"strconv"
 	"strings"
@@ -26,21 +25,7 @@ func conduitCmd() *cobra.Command {
 		Args:   cobra.RangeArgs(1, 2),
 		Hidden: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			var stdin []byte
-			if args[0] != "manifest" {
-				if st, err := os.Stdin.Stat(); err == nil && st.Mode()&os.ModeCharDevice == 0 {
-					b, err := io.ReadAll(io.LimitReader(os.Stdin, 1<<20))
-					if err != nil {
-						return err
-					}
-					stdin = b
-				}
-			}
-			name := ""
-			if len(args) > 1 {
-				name = args[1]
-			}
-			return spot.RunPlugin(cmd.Context(), args[0], name, stdin, os.Stdout)
+			return spot.RunPlugin(cmd.Context(), args, os.Stdin, os.Stdout)
 		},
 	}
 }

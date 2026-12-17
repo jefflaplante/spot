@@ -100,7 +100,8 @@ var (
 // getDB lazily opens spot.db (making its directory, 0700, when it is spot's
 // own), runs migrations, and chmods the file to 0600. The
 // connection is cached for the life of the process; subsequent callers get
-// the same handle.
+// the same handle. A failure is a local fault: spot cannot use its own
+// file.
 func getDB(ctx context.Context) (*sql.DB, error) {
 	dbOnce.Do(func() {
 		file := Paths().DB
@@ -133,7 +134,7 @@ func getDB(ctx context.Context) (*sql.DB, error) {
 		}
 		dbConn = db
 	})
-	return dbConn, dbErr
+	return dbConn, local(dbErr)
 }
 
 // InsertEvent appends a single row to the events table.

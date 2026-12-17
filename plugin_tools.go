@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jefflaplante/aegis-plugin-sdk/plugin"
+	jsonschema "github.com/jefflaplante/aegis-plugin-sdk/schema"
 	sp "github.com/zmb3/spotify/v2"
 )
 
@@ -19,67 +21,107 @@ import (
 // tileViews are the views shown as tiles; a write call may change any.
 var tileViews = []string{"now", "now_compact", "music", "find", "rooms", "next", "foryou", "recent", "limits"}
 
-func pluginTools() []pluginTool {
-	const roomProp = `"room":{"type":"string","description":"A room name. Left out: where music plays now."}`
-	const startProp = `"room":{"type":"string","description":"A room name. Left out: where spot_target says music starts (the room in use, else the one last used, else the default room)."}`
-	return []pluginTool{
-		{name: "now", desc: "What is playing in every room and on every Spotify device, with position and queue place.",
-			schema: `"properties":{}`, run: toolNow},
-		{name: "rooms", desc: "Every room with its group, volume and state, and the Spotify Connect devices in reach.",
-			schema: `"properties":{}`, run: toolNow},
-		{name: "paths", desc: "Where spot keeps its files and what chose each place: the token, the config and the database, the environment variables consulted (never a secret's value), and any older place that still holds spot's files. For checking that the command line and the plugin use the same files. Reads only.",
-			schema: `"properties":{}`, run: toolPaths},
-		{name: "find", desc: "Search Spotify for artists, albums, playlists and tracks at once, and show the answer on the Music page's Find music tile. Returns spotify: addresses to pass to spot_play as uri. clear true empties the tile.",
-			schema: `"properties":{"q":{"type":"string","description":"Words to search for."},"clear":{"type":"boolean"}}`, run: toolFind},
-		{name: "search", desc: "Search Spotify for tracks. Returns ids to pass to other tools.",
-			schema: `"properties":{"query":{"type":"string"},"limit":{"type":"integer","minimum":1,"maximum":20}},"required":["query"]`, run: toolSearch},
-		{name: "history", desc: "What was played here, newest first, from spot's own log.",
-			schema: `"properties":{"hours":{"type":"integer","description":"How far back; default 24."},"limit":{"type":"integer"},"room":{"type":"string"},"artist":{"type":"string"}}`, run: toolHistory},
-		{name: "stats", desc: "Most played tracks and artists (top, recent) or most skipped (skipped), from spot's own log.",
-			schema: `"properties":{"mode":{"type":"string","enum":["top","recent","skipped"]},"limit":{"type":"integer"}}`, run: toolStats},
-		{name: "top", desc: "The owner's top tracks or artists on Spotify over a short, medium or long range.",
-			schema: `"properties":{"kind":{"type":"string","enum":["tracks","artists"]},"range":{"type":"string","enum":["short","medium","long"]},"limit":{"type":"integer"}}`, run: toolTop},
-		{name: "recent", desc: "What the owner's Spotify account played recently, on any device.",
-			schema: `"properties":{"hours":{"type":"integer"},"limit":{"type":"integer"}}`, run: toolRecent},
-		{name: "playlists", desc: "The owner's Spotify playlists and spot's drafts.",
-			schema: `"properties":{}`, run: toolPlaylists},
-		{name: "mix", desc: "Suggest a mix from the owner's taste, or around a seed track or artist. Suggests only.",
-			schema: `"properties":{"seed":{"type":"string"},"length":{"type":"integer"}}`, run: toolMix},
-		{name: "daily", desc: "Suggest today's list: long-time favourites not played lately. Suggests only.",
-			schema: `"properties":{"length":{"type":"integer"}}`, run: toolDaily},
-		{name: "fresh", desc: "New releases by artists the owner follows. Suggests only.",
-			schema: `"properties":{"days":{"type":"integer"},"limit":{"type":"integer"}}`, run: toolFresh},
-		{name: "deeper", desc: "Album cuts by one artist, past the singles. Suggests only.",
-			schema: `"properties":{"artist":{"type":"string"},"per_album":{"type":"integer"}},"required":["artist"]`, run: toolDeeper},
-		{name: "rabbithole", desc: "Walk from a seed artist to related artists the owner likes. Suggests only.",
-			schema: `"properties":{"seed":{"type":"string"},"length":{"type":"integer"}}`, run: toolRabbithole},
+// propString, propInt, propNumber and propBool are bare properties: a type and no
+// description, where the name says enough.
+func propString(kv ...any) map[string]any {
+	return jsonschema.With(map[string]any{"type": "string"}, kv...)
+}
+func propInt(kv ...any) map[string]any {
+	return jsonschema.With(map[string]any{"type": "integer"}, kv...)
+}
+func propNumber() map[string]any { return map[string]any{"type": "number"} }
+func propBool() map[string]any   { return map[string]any{"type": "boolean"} }
 
-		{name: "play", write: true, desc: "Start music: words to search for (query), a playlist, an album, a draft, a list of track ids, a spotify: address (uri: a playlist, album, artist or track), or what: daily, fresh, mix (around seed when given), or for the artist in seed: artist (top tracks), deeper (album cuts) or rabbithole (a walk to related artists). Give exactly one. It plays in room, or on a Spotify device (a phone, a computer), or where spot_target says when neither is given. Refused outside a conversation with the owner and in quiet hours. Replaces a playing queue only with replace true.",
-			schema: `"properties":{` + startProp + `,"device":{"type":"string","description":"A Spotify Connect device, in place of a room."},"query":{"type":"string"},"playlist":{"type":"string"},"album":{"type":"string"},"draft":{"type":"string"},"what":{"type":"string","enum":["daily","fresh","mix","artist","deeper","rabbithole"]},"seed":{"type":"string","description":"An artist's name or spotify:artist: address (for mix, a track's too)."},"uri":{"type":"string","description":"A spotify:playlist:, spotify:album:, spotify:artist: or spotify:track: address."},"tracks":{"type":"array","items":{"type":"string"},"description":"Track ids or spotify:track: URIs, in order."},"name":{"type":"string","description":"What to call a list of tracks."},"replace":{"type":"boolean"}}`, run: toolPlay},
-		{name: "target", write: true, desc: "Where music starts when a play names no room. With no arguments it says where. room or device picks it, as the owner does on the Music page. default true also writes that room into spot's config as the default room; only the owner may do that.",
-			schema: `"properties":{"room":{"type":"string"},"device":{"type":"string","description":"A Spotify Connect device in reach."},"default":{"type":"boolean"}}`, run: toolTarget},
-		{name: "transport", write: true, desc: "pause, resume, stop, next or previous, in a room's group or on a Spotify device. resume starts music, so it is limited like play.",
-			schema: `"properties":{"action":{"type":"string","enum":["pause","resume","stop","next","previous"]},` + roomProp + `,"device":{"type":"string","description":"A Spotify Connect device, in place of a room."}},"required":["action"]`, run: toolTransport},
-		{name: "volume", write: true, desc: "Set the volume (level 0 to 100, or change by a step) of a room, of a room's whole group (group true) or of a Spotify device, or mute and unmute. The agent's level is capped.",
-			schema: `"properties":{` + roomProp + `,"group":{"type":"boolean"},"device":{"type":"string"},"level":{"type":"number"},"change":{"type":"number","description":"Steps up (positive) or down (negative) from the current level."},"mute":{"type":"boolean"}}`, run: toolVolume},
-		{name: "rooms_set", write: true, desc: "Choose the rooms the music plays in: play_in lists exactly the rooms that should play. Adding a room starts music there, so it is limited like play.",
-			schema: `"properties":{"play_in":{"description":"Room names: a list, or one string with commas.","anyOf":[{"type":"array","items":{"type":"string"}},{"type":"string"}]},"from":{"type":"string","description":"A room of the group to change, when more than one group plays."},"toggle":{"type":"string","description":"Add this room to the music, or take it out."}}`, run: toolRoomsSet},
-		{name: "rooms_move", write: true, desc: "Move the music: to other rooms, or between the rooms and a Spotify device (a phone, a computer), keeping the track, the place in it and the queue. Limited like play.",
-			schema: `"properties":{"to":{"description":"Room names (a list or one string with commas) or one device name.","anyOf":[{"type":"array","items":{"type":"string"}},{"type":"string"}]},"from":{"type":"string"}},"required":["to"]`, run: toolRoomsMove},
-		{name: "queue", write: true, desc: "The queue of a room's group: show it, add to it (tracks, words to search for, or uri: a whole playlist or album, an artist's top tracks or a track; at its end, or with next true right after the track playing), or by position remove one, play one next, or jump to one.",
-			schema: `"properties":{"action":{"type":"string","enum":["show","add","remove","play_next","jump"]},` + startProp + `,"query":{"type":"string"},"tracks":{"type":"array","items":{"type":"string"}},"uri":{"type":"string","description":"For add: a spotify:playlist:, spotify:album:, spotify:artist: or spotify:track: address."},"next":{"type":"boolean","description":"For add with uri: put it right after the track playing."},"position":{"type":["integer","string"],"description":"1-based place in the queue."},"at":{"type":"string","description":"position:trackid, as a row gives it."}},"required":["action"]`, run: toolQueue},
-		{name: "feedback", write: true, desc: "Record the owner's verdict on a track (love, hate, skip-forever): the one playing, or one named by query.",
-			schema: `"properties":{"verdict":{"type":"string","enum":["love","hate","skip-forever"]},"query":{"type":"string"},` + roomProp + `,"note":{"type":"string"}},"required":["verdict"]`, run: toolFeedback},
-		{name: "mark", write: true, desc: "Keep a note on the track playing now.",
-			schema: `"properties":{"note":{"type":"string"},` + roomProp + `},"required":["note"]`, run: toolMark},
-		{name: "like", write: true, desc: "Save a track to the owner's Liked Songs, or with on false take it out: the one playing, or one named by query.",
-			schema: `"properties":{"on":{"type":"boolean"},"query":{"type":"string"},` + roomProp + `}`, run: toolLike},
-		{name: "draft", write: true, desc: "Playlist drafts, kept by spot until saved: list, show, new (name, why, tracks), add (tracks with reasons), drop (one track), edit (name, why), save (write it to Spotify as a private playlist), delete (the draft only).",
-			schema: `"properties":{"action":{"type":"string","enum":["list","show","new","add","drop","edit","save","delete"]},"draft":{"type":["string","integer"],"description":"A draft's id or name."},"name":{"type":"string"},"why":{"type":"string"},"tracks":{"type":"array","items":{"type":"object","properties":{"query":{"type":"string"},"reason":{"type":"string"}},"required":["query"]}},"track":{"type":"string","description":"For drop: the track's id, or words of its title."}},"required":["action"]`, run: toolDraft},
-		{name: "playlist", write: true, desc: "The owner's Spotify playlists: create, add or remove a track, add_current (the track playing), or delete. delete needs the owner's yes: pass confirm with the playlist's exact name.",
-			schema: `"properties":{"action":{"type":"string","enum":["create","add","remove","add_current","delete"]},"playlist":{"type":"string"},"name":{"type":"string"},"description":{"type":"string"},"query":{"type":"string"},"confirm":{"type":"string"},` + roomProp + `},"required":["action"]`, run: toolPlaylist},
-		{name: "tick", write: true, desc: "Read the rooms and bring the tiles up to date. Called by the gateway's timer.",
-			schema: `"properties":{}`, run: toolTick},
+// propNames is a list of names, or one string with commas (flexList).
+func propNames(desc string) map[string]any {
+	return map[string]any{"description": desc,
+		"anyOf": []any{map[string]any{"type": "array", "items": map[string]any{"type": "string"}}, map[string]any{"type": "string"}}}
+}
+
+func (s *server) tools() []plugin.Tool {
+	roomProp := jsonschema.String("A room name. Left out: where music plays now.")
+	startProp := jsonschema.String("A room name. Left out: where spot_target says music starts (the room in use, else the one last used, else the default room).")
+	deviceProp := jsonschema.String("A Spotify Connect device, in place of a room.")
+	uriProp := "A spotify:playlist:, spotify:album:, spotify:artist: or spotify:track: address."
+	none := jsonschema.None()
+	const read, write = false, true
+	tick := s.tool("tick", write, "Read the rooms and bring the tiles up to date. Called by the gateway's timer.", none, toolTick)
+	// The timer's own round, and the command line to try it.
+	tick.Origins = plugin.TimerOnly
+	return []plugin.Tool{
+		s.tool("now", read, "What is playing in every room and on every Spotify device, with position and queue place.", none, toolNow),
+		s.tool("rooms", read, "Every room with its group, volume and state, and the Spotify Connect devices in reach.", none, toolNow),
+		s.tool("find", read, "Search Spotify for artists, albums, playlists and tracks at once, and show the answer on the Music page's Find music tile. Returns spotify: addresses to pass to spot_play as uri. clear true empties the tile.",
+			jsonschema.Object(map[string]any{"q": jsonschema.String("Words to search for."), "clear": propBool()}), toolFind),
+		s.tool("search", read, "Search Spotify for tracks. Returns ids to pass to other tools.",
+			jsonschema.Object(map[string]any{"query": propString(), "limit": propInt("minimum", 1, "maximum", 20)}, "query"), toolSearch),
+		s.tool("history", read, "What was played here, newest first, from spot's own log.",
+			jsonschema.Object(map[string]any{"hours": jsonschema.Integer("How far back; default 24."), "limit": propInt(), "room": propString(), "artist": propString()}), toolHistory),
+		s.tool("stats", read, "Most played tracks and artists (top, recent) or most skipped (skipped), from spot's own log.",
+			jsonschema.Object(map[string]any{"mode": propString("enum", []string{"top", "recent", "skipped"}), "limit": propInt()}), toolStats),
+		s.tool("top", read, "The owner's top tracks or artists on Spotify over a short, medium or long range.",
+			jsonschema.Object(map[string]any{"kind": propString("enum", []string{"tracks", "artists"}), "range": propString("enum", []string{"short", "medium", "long"}), "limit": propInt()}), toolTop),
+		s.tool("recent", read, "What the owner's Spotify account played recently, on any device.",
+			jsonschema.Object(map[string]any{"hours": propInt(), "limit": propInt()}), toolRecent),
+		s.tool("playlists", read, "The owner's Spotify playlists and spot's drafts.", none, toolPlaylists),
+		s.tool("mix", read, "Suggest a mix from the owner's taste, or around a seed track or artist. Suggests only.",
+			jsonschema.Object(map[string]any{"seed": propString(), "length": propInt()}), toolMix),
+		s.tool("daily", read, "Suggest today's list: long-time favourites not played lately. Suggests only.",
+			jsonschema.Object(map[string]any{"length": propInt()}), toolDaily),
+		s.tool("fresh", read, "New releases by artists the owner follows. Suggests only.",
+			jsonschema.Object(map[string]any{"days": propInt(), "limit": propInt()}), toolFresh),
+		s.tool("deeper", read, "Album cuts by one artist, past the singles. Suggests only.",
+			jsonschema.Object(map[string]any{"artist": propString(), "per_album": propInt()}, "artist"), toolDeeper),
+		s.tool("rabbithole", read, "Walk from a seed artist to related artists the owner likes. Suggests only.",
+			jsonschema.Object(map[string]any{"seed": propString(), "length": propInt()}), toolRabbithole),
+
+		s.tool("play", write, "Start music: words to search for (query), a playlist, an album, a draft, a list of track ids, a spotify: address (uri: a playlist, album, artist or track), or what: daily, fresh, mix (around seed when given), or for the artist in seed: artist (top tracks), deeper (album cuts) or rabbithole (a walk to related artists). Give exactly one. It plays in room, or on a Spotify device (a phone, a computer), or where spot_target says when neither is given. Refused outside a conversation with the owner and in quiet hours. Replaces a playing queue only with replace true.",
+			jsonschema.Object(map[string]any{"room": startProp, "device": deviceProp, "query": propString(), "playlist": propString(), "album": propString(), "draft": propString(),
+				"what":    propString("enum", []string{"daily", "fresh", "mix", "artist", "deeper", "rabbithole"}),
+				"seed":    jsonschema.String("An artist's name or spotify:artist: address (for mix, a track's too)."),
+				"uri":     jsonschema.String(uriProp),
+				"tracks":  jsonschema.Strings("Track ids or spotify:track: URIs, in order."),
+				"name":    jsonschema.String("What to call a list of tracks."),
+				"replace": propBool()}), toolPlay),
+		s.tool("target", write, "Where music starts when a play names no room. With no arguments it says where. room or device picks it, as the owner does on the Music page. default true also writes that room into spot's config as the default room; only the owner may do that.",
+			jsonschema.Object(map[string]any{"room": propString(), "device": jsonschema.String("A Spotify Connect device in reach."), "default": propBool()}), toolTarget),
+		s.tool("transport", write, "pause, resume, stop, next or previous, in a room's group or on a Spotify device. resume starts music, so it is limited like play.",
+			jsonschema.Object(map[string]any{"action": propString("enum", []string{"pause", "resume", "stop", "next", "previous"}), "room": roomProp, "device": deviceProp}, "action"), toolTransport),
+		s.tool("volume", write, "Set the volume (level 0 to 100, or change by a step) of a room, of a room's whole group (group true) or of a Spotify device, or mute and unmute. The agent's level is capped.",
+			jsonschema.Object(map[string]any{"room": roomProp, "group": propBool(), "device": propString(), "level": propNumber(),
+				"change": jsonschema.Number("Steps up (positive) or down (negative) from the current level."), "mute": propBool()}), toolVolume),
+		s.tool("rooms_set", write, "Choose the rooms the music plays in: play_in lists exactly the rooms that should play. Adding a room starts music there, so it is limited like play.",
+			jsonschema.Object(map[string]any{"play_in": propNames("Room names: a list, or one string with commas."),
+				"from":   jsonschema.String("A room of the group to change, when more than one group plays."),
+				"toggle": jsonschema.String("Add this room to the music, or take it out.")}), toolRoomsSet),
+		s.tool("rooms_move", write, "Move the music: to other rooms, or between the rooms and a Spotify device (a phone, a computer), keeping the track, the place in it and the queue. Limited like play.",
+			jsonschema.Object(map[string]any{"to": propNames("Room names (a list or one string with commas) or one device name."), "from": propString()}, "to"), toolRoomsMove),
+		s.tool("queue", write, "The queue of a room's group: show it, add to it (tracks, words to search for, or uri: a whole playlist or album, an artist's top tracks or a track; at its end, or with next true right after the track playing), or by position remove one, play one next, or jump to one.",
+			jsonschema.Object(map[string]any{"action": propString("enum", []string{"show", "add", "remove", "play_next", "jump"}), "room": startProp, "query": propString(),
+				"tracks":   map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+				"uri":      jsonschema.String("For add: a spotify:playlist:, spotify:album:, spotify:artist: or spotify:track: address."),
+				"next":     jsonschema.Boolean("For add with uri: put it right after the track playing."),
+				"position": map[string]any{"type": []string{"integer", "string"}, "description": "1-based place in the queue."},
+				"at":       jsonschema.String("position:trackid, as a row gives it.")}, "action"), toolQueue),
+		s.tool("feedback", write, "Record the owner's verdict on a track (love, hate, skip-forever): the one playing, or one named by query.",
+			jsonschema.Object(map[string]any{"verdict": propString("enum", []string{"love", "hate", "skip-forever"}), "query": propString(), "room": roomProp, "note": propString()}, "verdict"), toolFeedback),
+		s.tool("mark", write, "Keep a note on the track playing now.",
+			jsonschema.Object(map[string]any{"note": propString(), "room": roomProp}, "note"), toolMark),
+		s.tool("like", write, "Save a track to the owner's Liked Songs, or with on false take it out: the one playing, or one named by query.",
+			jsonschema.Object(map[string]any{"on": propBool(), "query": propString(), "room": roomProp}), toolLike),
+		s.tool("draft", write, "Playlist drafts, kept by spot until saved: list, show, new (name, why, tracks), add (tracks with reasons), drop (one track), edit (name, why), save (write it to Spotify as a private playlist), delete (the draft only).",
+			jsonschema.Object(map[string]any{"action": propString("enum", []string{"list", "show", "new", "add", "drop", "edit", "save", "delete"}),
+				"draft": map[string]any{"type": []string{"string", "integer"}, "description": "A draft's id or name."},
+				"name":  propString(), "why": propString(),
+				// Each track is a query and a reason; the items are as the
+				// tool has always declared them.
+				"tracks": map[string]any{"type": "array", "items": map[string]any{"type": "object",
+					"properties": map[string]any{"query": propString(), "reason": propString()}, "required": []string{"query"}}},
+				"track": jsonschema.String("For drop: the track's id, or words of its title.")}, "action"), toolDraft),
+		s.tool("playlist", write, "The owner's Spotify playlists: create, add or remove a track, add_current (the track playing), or delete. delete needs the owner's yes: pass confirm with the playlist's exact name.",
+			jsonschema.Object(map[string]any{"action": propString("enum", []string{"create", "add", "remove", "add_current", "delete"}),
+				"playlist": propString(), "name": propString(), "description": propString(), "query": propString(), "confirm": propString(), "room": roomProp}, "action"), toolPlaylist),
+		tick,
 	}
 }
 
@@ -129,17 +171,6 @@ func orDefault(n, def, max int) int {
 }
 
 // ---- reads
-
-// toolPaths is answered by PluginCall before anything is resolved or
-// copied; this is the same answer for a caller that comes through the
-// table.
-func toolPaths(_ context.Context, c *pluginCall) (string, any, error) {
-	if err := c.decode(&struct{}{}); err != nil {
-		return "", nil, err
-	}
-	r := PathsReport(pluginVersion)
-	return r.Text(), r, nil
-}
 
 func toolNow(ctx context.Context, c *pluginCall) (string, any, error) {
 	if err := c.decode(&struct{}{}); err != nil {
@@ -1438,9 +1469,6 @@ func toolPlaylist(ctx context.Context, c *pluginCall) (string, any, error) {
 }
 
 func toolTick(ctx context.Context, c *pluginCall) (string, any, error) {
-	if c.caller.Origin != "timer" && c.caller.Origin != "cli" {
-		return "", nil, errors.New("tick is the gateway timer's to call")
-	}
 	now := c.caller.now()
 	if rebuildDue(ctx, now) {
 		if err := rebuildLists(ctx, now); err != nil {

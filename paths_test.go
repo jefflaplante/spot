@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"github.com/jefflaplante/aegis-plugin-sdk/protocol"
 	"os"
 	"path/filepath"
 	"strings"
@@ -266,7 +267,10 @@ func TestPathsReportCopiesNothing(t *testing.T) {
 	t.Setenv("CONDUIT_PLUGIN_DATA", old)
 	t.Setenv("SPOTIFY_SECRET", "s3cret-value")
 
-	res := PluginCall(context.Background(), "paths", nil)
+	res, err := NewPlugin(context.Background()).Call("paths", nil, protocol.CallContext{})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !res.OK {
 		t.Fatalf("paths: %s", res.Error)
 	}

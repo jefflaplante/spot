@@ -362,7 +362,7 @@ func SaveState(ctx context.Context, key string, v any) error {
 	_, err = db.ExecContext(ctx, `INSERT INTO state (key, value, updated_at) VALUES (?, ?, ?)
 		ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
 		key, string(raw), time.Now().Unix())
-	return err
+	return local(err)
 }
 
 // LoadState reads a value saved under a key. found is false when there
