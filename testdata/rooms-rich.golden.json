@@ -1,0 +1,439 @@
+{
+  "column": 2,
+  "detail": "4 speakers",
+  "ok": true,
+  "root": {
+    "axis": "v",
+    "children": [
+      {
+        "axis": "v",
+        "children": [
+          {
+            "align": "center",
+            "axis": "h",
+            "children": [
+              {
+                "name": "speaker",
+                "size": "s",
+                "tone": "accent",
+                "type": "icon"
+              },
+              {
+                "type": "text",
+                "value": "Kitchen",
+                "weight": "medium"
+              },
+              {
+                "grow": 1,
+                "style": "caption",
+                "tone": "accent",
+                "type": "text",
+                "value": "· with Den"
+              },
+              {
+                "style": "label",
+                "tone": "ok",
+                "type": "text",
+                "value": "Playing"
+              }
+            ],
+            "gap": 8,
+            "type": "stack"
+          },
+          {
+            "align": "center",
+            "axis": "h",
+            "children": [
+              {
+                "grow": 1,
+                "style": "caption",
+                "tone": "muted",
+                "type": "text",
+                "value": "Kite Season · Paper Lanterns"
+              },
+              {
+                "style": "caption",
+                "tone": "accent",
+                "type": "text",
+                "value": "Music starts here"
+              }
+            ],
+            "gap": 8,
+            "type": "stack"
+          },
+          {
+            "id": "vol-kitchen",
+            "label": "Kitchen volume",
+            "max": 100,
+            "min": 0,
+            "plugin": {
+              "args": {
+                "level": "{{input.value}}",
+                "room": "Kitchen"
+              },
+              "tool": "volume"
+            },
+            "step": 1,
+            "tone": "accent",
+            "type": "slider",
+            "value": 30
+          }
+        ],
+        "gap": 2,
+        "type": "stack"
+      },
+      {
+        "type": "divider"
+      },
+      {
+        "axis": "v",
+        "children": [
+          {
+            "align": "center",
+            "axis": "h",
+            "children": [
+              {
+                "name": "speaker-mute",
+                "size": "s",
+                "tone": "accent",
+                "type": "icon"
+              },
+              {
+                "type": "text",
+                "value": "Den",
+                "weight": "medium"
+              },
+              {
+                "grow": 1,
+                "style": "caption",
+                "tone": "accent",
+                "type": "text",
+                "value": "· with Kitchen"
+              },
+              {
+                "style": "label",
+                "tone": "ok",
+                "type": "text",
+                "value": "Playing"
+              }
+            ],
+            "gap": 8,
+            "type": "stack"
+          },
+          {
+            "align": "center",
+            "axis": "h",
+            "children": [
+              {
+                "grow": 1,
+                "style": "caption",
+                "tone": "muted",
+                "type": "text",
+                "value": "Kite Season · Paper Lanterns · muted"
+              },
+              {
+                "style": "caption",
+                "tone": "accent",
+                "type": "text",
+                "value": "Music starts here"
+              }
+            ],
+            "gap": 8,
+            "type": "stack"
+          },
+          {
+            "id": "vol-den",
+            "label": "Den volume, muted",
+            "max": 100,
+            "min": 0,
+            "plugin": {
+              "args": {
+                "level": "{{input.value}}",
+                "room": "Den"
+              },
+              "tool": "volume"
+            },
+            "step": 1,
+            "tone": "accent",
+            "type": "slider",
+            "value": 22
+          }
+        ],
+        "gap": 2,
+        "type": "stack"
+      },
+      {
+        "type": "divider"
+      },
+      {
+        "axis": "v",
+        "children": [
+          {
+            "align": "center",
+            "axis": "h",
+            "children": [
+              {
+                "name": "speaker",
+                "size": "s",
+                "tone": "accent",
+                "type": "icon"
+              },
+              {
+                "grow": 1,
+                "type": "text",
+                "value": "Living Room",
+                "weight": "medium"
+              },
+              {
+                "style": "label",
+                "tone": "ok",
+                "type": "text",
+                "value": "Playing"
+              }
+            ],
+            "gap": 8,
+            "type": "stack"
+          },
+          {
+            "align": "center",
+            "axis": "h",
+            "children": [
+              {
+                "grow": 1,
+                "style": "caption",
+                "tone": "muted",
+                "type": "text",
+                "value": "TV"
+              },
+              {
+                "action_id": "here-living-room",
+                "label": "Play here",
+                "plugin": {
+                  "args": {
+                    "room": "Living Room"
+                  },
+                  "tool": "target"
+                },
+                "type": "action"
+              }
+            ],
+            "gap": 8,
+            "type": "stack"
+          },
+          {
+            "id": "vol-living-room",
+            "label": "Living Room volume",
+            "max": 100,
+            "min": 0,
+            "plugin": {
+              "args": {
+                "level": "{{input.value}}",
+                "room": "Living Room"
+              },
+              "tool": "volume"
+            },
+            "step": 1,
+            "tone": "accent",
+            "type": "slider",
+            "value": 18
+          }
+        ],
+        "gap": 2,
+        "type": "stack"
+      },
+      {
+        "type": "divider"
+      },
+      {
+        "axis": "v",
+        "children": [
+          {
+            "align": "center",
+            "axis": "h",
+            "children": [
+              {
+                "name": "speaker",
+                "size": "s",
+                "tone": "muted",
+                "type": "icon"
+              },
+              {
+                "grow": 1,
+                "type": "text",
+                "value": "Study",
+                "weight": "medium"
+              },
+              {
+                "style": "label",
+                "tone": "muted",
+                "type": "text",
+                "value": "Idle"
+              }
+            ],
+            "gap": 8,
+            "type": "stack"
+          },
+          {
+            "align": "center",
+            "axis": "h",
+            "children": [
+              {
+                "grow": 1,
+                "style": "caption",
+                "tone": "muted",
+                "type": "text",
+                "value": "Nothing playing"
+              },
+              {
+                "action_id": "here-study",
+                "label": "Play here",
+                "plugin": {
+                  "args": {
+                    "room": "Study"
+                  },
+                  "tool": "target"
+                },
+                "type": "action"
+              }
+            ],
+            "gap": 8,
+            "type": "stack"
+          },
+          {
+            "id": "vol-study",
+            "label": "Study volume",
+            "max": 100,
+            "min": 0,
+            "plugin": {
+              "args": {
+                "level": "{{input.value}}",
+                "room": "Study"
+              },
+              "tool": "volume"
+            },
+            "step": 1,
+            "tone": "muted",
+            "type": "slider",
+            "value": 12
+          }
+        ],
+        "gap": 2,
+        "type": "stack"
+      },
+      {
+        "axis": "h",
+        "children": [
+          {
+            "action_id": "move",
+            "grow": 1,
+            "icon": "move",
+            "label": "Move music…",
+            "sheet": {
+              "args": {
+                "mode": "move"
+              },
+              "view": "rooms_sheet"
+            },
+            "tone": "accent",
+            "type": "action"
+          },
+          {
+            "action_id": "group",
+            "grow": 1,
+            "icon": "group",
+            "label": "Group…",
+            "sheet": {
+              "args": {
+                "mode": "group"
+              },
+              "view": "rooms_sheet"
+            },
+            "type": "action"
+          }
+        ],
+        "gap": 10,
+        "type": "stack"
+      },
+      {
+        "style": "label",
+        "type": "text",
+        "value": "Other speakers"
+      },
+      {
+        "align": "center",
+        "axis": "h",
+        "children": [
+          {
+            "axis": "v",
+            "children": [
+              {
+                "type": "text",
+                "value": "Pocket Phone (Phone)",
+                "weight": "medium"
+              },
+              {
+                "style": "caption",
+                "tone": "muted",
+                "type": "text",
+                "value": "Spotify Connect · idle"
+              }
+            ],
+            "gap": 2,
+            "grow": 1,
+            "type": "stack"
+          }
+        ],
+        "gap": 8,
+        "type": "stack"
+      },
+      {
+        "align": "center",
+        "axis": "h",
+        "children": [
+          {
+            "axis": "v",
+            "children": [
+              {
+                "type": "text",
+                "value": "Desk Laptop (Computer)",
+                "weight": "medium"
+              },
+              {
+                "style": "caption",
+                "tone": "muted",
+                "type": "text",
+                "value": "Spotify Connect · active"
+              }
+            ],
+            "gap": 2,
+            "grow": 1,
+            "type": "stack"
+          }
+        ],
+        "gap": 8,
+        "type": "stack"
+      },
+      {
+        "id": "dev-vol-desk-laptop",
+        "label": "Desk Laptop volume",
+        "max": 100,
+        "min": 0,
+        "plugin": {
+          "args": {
+            "device": "Desk Laptop",
+            "level": "{{input.value}}"
+          },
+          "tool": "volume"
+        },
+        "step": 1,
+        "tone": "muted",
+        "type": "slider",
+        "value": 45
+      }
+    ],
+    "gap": 8,
+    "type": "stack"
+  },
+  "span": 1,
+  "title": "Rooms"
+}

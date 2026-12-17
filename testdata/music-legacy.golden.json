@@ -1,0 +1,178 @@
+{
+  "column": 2,
+  "ok": true,
+  "root": {
+    "axis": "v",
+    "children": [
+      {
+        "actions": [
+          {
+            "effect": "keep",
+            "icon": "check",
+            "id": "play",
+            "label": "Play",
+            "plugin": {
+              "args": {
+                "replace": true,
+                "uri": "{{item.ref}}"
+              },
+              "tool": "play"
+            },
+            "tone": "accent"
+          },
+          {
+            "effect": "keep",
+            "icon": "pin",
+            "id": "next",
+            "label": "Play next",
+            "plugin": {
+              "args": {
+                "action": "add",
+                "next": true,
+                "uri": "{{item.ref}}"
+              },
+              "tool": "queue"
+            }
+          },
+          {
+            "effect": "keep",
+            "icon": "clock",
+            "id": "queue",
+            "label": "Add to queue",
+            "plugin": {
+              "args": {
+                "action": "add",
+                "uri": "{{item.ref}}"
+              },
+              "tool": "queue"
+            }
+          },
+          {
+            "effect": "keep",
+            "icon": "reply",
+            "id": "on",
+            "label": "Play on…",
+            "options": [
+              {
+                "args": {
+                  "room": "Den"
+                },
+                "label": "Den"
+              },
+              {
+                "args": {
+                  "room": "Kitchen"
+                },
+                "label": "Kitchen"
+              },
+              {
+                "args": {
+                  "room": "Living Room"
+                },
+                "label": "Living Room"
+              },
+              {
+                "args": {
+                  "room": "Study"
+                },
+                "label": "Study"
+              },
+              {
+                "args": {
+                  "device": "Pocket Phone"
+                },
+                "label": "Pocket Phone"
+              },
+              {
+                "args": {
+                  "device": "Desk Laptop"
+                },
+                "label": "Desk Laptop"
+              }
+            ],
+            "plugin": {
+              "args": {
+                "replace": true,
+                "uri": "{{item.ref}}"
+              },
+              "tool": "play"
+            }
+          }
+        ],
+        "id": "shelf",
+        "items": [
+          {
+            "id": "p-pl1",
+            "ref": "spotify:playlist:pl1",
+            "subtitle": "Playlist · 12 tracks",
+            "tap": "play",
+            "title": "Saturday cooking"
+          },
+          {
+            "id": "a-al1",
+            "ref": "spotify:album:al1",
+            "subtitle": "Album · Paper Lanterns",
+            "tap": "play",
+            "title": "Slow Harbor"
+          },
+          {
+            "id": "p-pl2",
+            "ref": "spotify:playlist:pl2",
+            "subtitle": "Playlist · Tide Tables · 12 tracks",
+            "tap": "play",
+            "title": "Morning light"
+          },
+          {
+            "id": "a-al2",
+            "ref": "spotify:album:al2",
+            "subtitle": "Album · The Low Tide Choir",
+            "tap": "play",
+            "title": "Saltbox"
+          },
+          {
+            "id": "p-pl3",
+            "ref": "spotify:playlist:pl3",
+            "subtitle": "Playlist · 12 tracks",
+            "tap": "play",
+            "title": "Greenhouse"
+          },
+          {
+            "id": "a-al3",
+            "ref": "spotify:album:al3",
+            "subtitle": "Album · Marrow & Pine",
+            "tap": "play",
+            "title": "Kindling"
+          }
+        ],
+        "leading": [
+          "play",
+          "next"
+        ],
+        "max_rows": 6,
+        "menu": [
+          "next",
+          "queue",
+          "on"
+        ],
+        "type": "list"
+      },
+      {
+        "axis": "v",
+        "children": [
+          {
+            "style": "caption",
+            "tone": "muted",
+            "type": "text",
+            "value": "Plays on Kitchen + Den"
+          }
+        ],
+        "gap": 6,
+        "type": "stack"
+      }
+    ],
+    "gap": 12,
+    "type": "stack"
+  },
+  "span": 1,
+  "title": "Your music"
+}

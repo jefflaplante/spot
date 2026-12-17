@@ -1,0 +1,86 @@
+{
+  "column": 1,
+  "ok": true,
+  "root": {
+    "axis": "v",
+    "children": [
+      {
+        "align": "center",
+        "axis": "h",
+        "children": [
+          {
+            "alt": "Cover of Slow Harbor",
+            "fit": "cover",
+            "height": 52,
+            "type": "image",
+            "url": "https://covers.example.com/trk001.jpg",
+            "width": 52
+          },
+          {
+            "axis": "v",
+            "children": [
+              {
+                "type": "text",
+                "value": "Kite Season",
+                "weight": "medium"
+              },
+              {
+                "style": "caption",
+                "tone": "muted",
+                "type": "text",
+                "value": "Paper Lanterns"
+              }
+            ],
+            "gap": 3,
+            "grow": 1,
+            "type": "stack"
+          },
+          {
+            "action_id": "pause",
+            "icon": "pause",
+            "label": "Pause",
+            "on": true,
+            "plugin": {
+              "args": {
+                "action": "pause",
+                "room": "Kitchen"
+              },
+              "tool": "transport"
+            },
+            "style": "round",
+            "type": "action"
+          },
+          {
+            "action_id": "next",
+            "icon": "next",
+            "label": "Next",
+            "plugin": {
+              "args": {
+                "action": "next",
+                "room": "Kitchen"
+              },
+              "tool": "transport"
+            },
+            "style": "round",
+            "type": "action"
+          }
+        ],
+        "gap": 10,
+        "type": "stack"
+      },
+      {
+        "playhead": {
+          "as_of": "2031-03-04T18:30:00Z",
+          "duration_ms": 178000,
+          "playing": true,
+          "position_ms": 61000
+        },
+        "type": "progress",
+        "value": 0.342
+      }
+    ],
+    "gap": 8,
+    "type": "stack"
+  },
+  "title": "Now playing"
+}

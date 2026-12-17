@@ -1,0 +1,287 @@
+{
+  "ok": true,
+  "root": {
+    "axis": "v",
+    "children": [
+      {
+        "tone": "muted",
+        "type": "text",
+        "value": "Music you start plays on Kitchen + Den. Pick another room to change that."
+      },
+      {
+        "align": "center",
+        "axis": "h",
+        "children": [
+          {
+            "action_id": "pick-kitchen",
+            "label": "Plays here",
+            "on": true,
+            "plugin": {
+              "args": {
+                "room": "Kitchen"
+              },
+              "tool": "target"
+            },
+            "type": "action"
+          },
+          {
+            "axis": "v",
+            "children": [
+              {
+                "type": "text",
+                "value": "Kitchen",
+                "weight": "medium"
+              },
+              {
+                "style": "caption",
+                "tone": "muted",
+                "type": "text",
+                "value": "With Den · Kite Season · Paper Lanterns"
+              }
+            ],
+            "gap": 2,
+            "grow": 1,
+            "type": "stack"
+          }
+        ],
+        "gap": 10,
+        "type": "stack"
+      },
+      {
+        "align": "center",
+        "axis": "h",
+        "children": [
+          {
+            "action_id": "pick-den",
+            "label": "Plays here",
+            "on": true,
+            "plugin": {
+              "args": {
+                "room": "Den"
+              },
+              "tool": "target"
+            },
+            "type": "action"
+          },
+          {
+            "axis": "v",
+            "children": [
+              {
+                "type": "text",
+                "value": "Den",
+                "weight": "medium"
+              },
+              {
+                "style": "caption",
+                "tone": "muted",
+                "type": "text",
+                "value": "With Kitchen · Kite Season · Paper Lanterns"
+              }
+            ],
+            "gap": 2,
+            "grow": 1,
+            "type": "stack"
+          }
+        ],
+        "gap": 10,
+        "type": "stack"
+      },
+      {
+        "align": "center",
+        "axis": "h",
+        "children": [
+          {
+            "action_id": "pick-living-room",
+            "label": "Play here",
+            "on": false,
+            "plugin": {
+              "args": {
+                "room": "Living Room"
+              },
+              "tool": "target"
+            },
+            "type": "action"
+          },
+          {
+            "axis": "v",
+            "children": [
+              {
+                "type": "text",
+                "value": "Living Room",
+                "weight": "medium"
+              },
+              {
+                "style": "caption",
+                "tone": "muted",
+                "type": "text",
+                "value": "TV"
+              }
+            ],
+            "gap": 2,
+            "grow": 1,
+            "type": "stack"
+          }
+        ],
+        "gap": 10,
+        "type": "stack"
+      },
+      {
+        "align": "center",
+        "axis": "h",
+        "children": [
+          {
+            "action_id": "pick-study",
+            "label": "Play here",
+            "on": false,
+            "plugin": {
+              "args": {
+                "room": "Study"
+              },
+              "tool": "target"
+            },
+            "type": "action"
+          },
+          {
+            "axis": "v",
+            "children": [
+              {
+                "type": "text",
+                "value": "Study",
+                "weight": "medium"
+              },
+              {
+                "style": "caption",
+                "tone": "muted",
+                "type": "text",
+                "value": "Nothing playing"
+              }
+            ],
+            "gap": 2,
+            "grow": 1,
+            "type": "stack"
+          }
+        ],
+        "gap": 10,
+        "type": "stack"
+      },
+      {
+        "style": "label",
+        "type": "text",
+        "value": "Other speakers"
+      },
+      {
+        "align": "center",
+        "axis": "h",
+        "children": [
+          {
+            "action_id": "pick-dev-pocket-phone",
+            "label": "Play here",
+            "on": false,
+            "plugin": {
+              "args": {
+                "device": "Pocket Phone"
+              },
+              "tool": "target"
+            },
+            "type": "action"
+          },
+          {
+            "axis": "v",
+            "children": [
+              {
+                "type": "text",
+                "value": "Pocket Phone",
+                "weight": "medium"
+              },
+              {
+                "style": "caption",
+                "tone": "muted",
+                "type": "text",
+                "value": "Phone · Spotify Connect"
+              }
+            ],
+            "gap": 2,
+            "grow": 1,
+            "type": "stack"
+          }
+        ],
+        "gap": 10,
+        "type": "stack"
+      },
+      {
+        "align": "center",
+        "axis": "h",
+        "children": [
+          {
+            "action_id": "pick-dev-desk-laptop",
+            "label": "Play here",
+            "on": false,
+            "plugin": {
+              "args": {
+                "device": "Desk Laptop"
+              },
+              "tool": "target"
+            },
+            "type": "action"
+          },
+          {
+            "axis": "v",
+            "children": [
+              {
+                "type": "text",
+                "value": "Desk Laptop",
+                "weight": "medium"
+              },
+              {
+                "style": "caption",
+                "tone": "muted",
+                "type": "text",
+                "value": "Computer · Spotify Connect"
+              }
+            ],
+            "gap": 2,
+            "grow": 1,
+            "type": "stack"
+          }
+        ],
+        "gap": 10,
+        "type": "stack"
+      },
+      {
+        "style": "caption",
+        "tone": "muted",
+        "type": "text",
+        "value": "A phone or computer appears here only while its Spotify app was active recently."
+      },
+      {
+        "type": "divider"
+      },
+      {
+        "type": "text",
+        "value": "No default room is set.",
+        "weight": "medium"
+      },
+      {
+        "style": "caption",
+        "tone": "muted",
+        "type": "text",
+        "value": "The default is where music starts when nothing is playing and no room was used before."
+      },
+      {
+        "action_id": "default",
+        "label": "Make Kitchen the default",
+        "plugin": {
+          "args": {
+            "default": true,
+            "room": "Kitchen"
+          },
+          "tool": "target"
+        },
+        "type": "action"
+      }
+    ],
+    "gap": 10,
+    "type": "stack"
+  },
+  "title": "Where music plays"
+}

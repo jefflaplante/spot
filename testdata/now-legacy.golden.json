@@ -1,0 +1,206 @@
+{
+  "column": 1,
+  "ok": true,
+  "root": {
+    "axis": "v",
+    "children": [
+      {
+        "axis": "h",
+        "children": [
+          {
+            "alt": "Cover of Slow Harbor",
+            "fit": "cover",
+            "height": 112,
+            "type": "image",
+            "url": "https://covers.example.com/trk001.jpg",
+            "width": 112
+          },
+          {
+            "axis": "v",
+            "children": [
+              {
+                "style": "title",
+                "type": "text",
+                "value": "Kite Season"
+              },
+              {
+                "tone": "muted",
+                "type": "text",
+                "value": "Paper Lanterns · Slow Harbor"
+              },
+              {
+                "style": "label",
+                "tone": "accent",
+                "type": "text",
+                "value": "Kitchen · Den"
+              }
+            ],
+            "gap": 5,
+            "grow": 1,
+            "type": "stack"
+          }
+        ],
+        "gap": 12,
+        "type": "stack"
+      },
+      {
+        "playhead": {
+          "as_of": "2031-03-04T18:30:00Z",
+          "duration_ms": 178000,
+          "playing": true,
+          "position_ms": 61000
+        },
+        "type": "progress",
+        "value": 0.342
+      },
+      {
+        "align": "center",
+        "axis": "h",
+        "children": [
+          {
+            "action_id": "like",
+            "icon": "heart",
+            "label": "Like",
+            "on": false,
+            "plugin": {
+              "args": {
+                "on": true,
+                "room": "Kitchen"
+              },
+              "tool": "like"
+            },
+            "style": "round",
+            "type": "action"
+          },
+          {
+            "action_id": "previous",
+            "icon": "previous",
+            "label": "Previous",
+            "plugin": {
+              "args": {
+                "action": "previous",
+                "room": "Kitchen"
+              },
+              "tool": "transport"
+            },
+            "style": "round",
+            "type": "action"
+          },
+          {
+            "action_id": "pause",
+            "icon": "pause",
+            "label": "Pause",
+            "on": true,
+            "plugin": {
+              "args": {
+                "action": "pause",
+                "room": "Kitchen"
+              },
+              "tool": "transport"
+            },
+            "style": "round",
+            "type": "action"
+          },
+          {
+            "action_id": "next",
+            "icon": "next",
+            "label": "Next",
+            "plugin": {
+              "args": {
+                "action": "next",
+                "room": "Kitchen"
+              },
+              "tool": "transport"
+            },
+            "style": "round",
+            "type": "action"
+          },
+          {
+            "action_id": "add",
+            "form": {
+              "fields": [
+                {
+                  "kind": "choice",
+                  "label": "Playlist",
+                  "name": "playlist",
+                  "options": [
+                    {
+                      "label": "Saturday cooking",
+                      "value": "Saturday cooking"
+                    },
+                    {
+                      "label": "Morning light",
+                      "value": "Morning light"
+                    }
+                  ]
+                }
+              ],
+              "title": "Add to playlist"
+            },
+            "icon": "playlist-add",
+            "label": "Add to playlist",
+            "plugin": {
+              "args": {
+                "action": "add_current",
+                "playlist": "{{form.playlist}}",
+                "room": "Kitchen"
+              },
+              "tool": "playlist"
+            },
+            "style": "round",
+            "type": "action"
+          }
+        ],
+        "gap": 12,
+        "type": "stack"
+      },
+      {
+        "align": "center",
+        "axis": "h",
+        "children": [
+          {
+            "action_id": "mute",
+            "icon": "speaker",
+            "label": "Mute",
+            "plugin": {
+              "args": {
+                "group": true,
+                "mute": true,
+                "room": "Kitchen"
+              },
+              "tool": "volume"
+            },
+            "style": "round",
+            "tone": "muted",
+            "type": "action"
+          },
+          {
+            "grow": 1,
+            "id": "vol-now",
+            "label": "Volume, Kitchen and Den",
+            "max": 100,
+            "min": 0,
+            "plugin": {
+              "args": {
+                "group": true,
+                "level": "{{input.value}}",
+                "room": "Kitchen"
+              },
+              "tool": "volume"
+            },
+            "step": 1,
+            "tone": "accent",
+            "type": "slider",
+            "value": 30
+          }
+        ],
+        "gap": 10,
+        "type": "stack"
+      }
+    ],
+    "gap": 12,
+    "type": "stack"
+  },
+  "span": 1,
+  "title": "Now playing"
+}

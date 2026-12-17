@@ -1,0 +1,226 @@
+{
+  "column": 2,
+  "detail": "On Kitchen + Den",
+  "ok": true,
+  "root": {
+    "axis": "v",
+    "children": [
+      {
+        "children": [
+          {
+            "axis": "v",
+            "children": [
+              {
+                "action_id": "pick-p-pl1",
+                "image": {
+                  "alt": "Cover of Saturday cooking",
+                  "url": "https://covers.example.com/pl1.jpg"
+                },
+                "label": "Saturday cooking",
+                "plugin": {
+                  "args": {
+                    "replace": true,
+                    "uri": "spotify:playlist:pl1"
+                  },
+                  "tool": "play"
+                },
+                "type": "action"
+              },
+              {
+                "style": "caption",
+                "tone": "muted",
+                "type": "text",
+                "value": "Playlist"
+              }
+            ],
+            "gap": 2,
+            "type": "stack"
+          },
+          {
+            "axis": "v",
+            "children": [
+              {
+                "action_id": "pick-a-al1",
+                "image": {
+                  "alt": "Cover of Slow Harbor",
+                  "url": "https://covers.example.com/al1.jpg"
+                },
+                "label": "Slow Harbor",
+                "plugin": {
+                  "args": {
+                    "replace": true,
+                    "uri": "spotify:album:al1"
+                  },
+                  "tool": "play"
+                },
+                "type": "action"
+              },
+              {
+                "style": "caption",
+                "tone": "muted",
+                "type": "text",
+                "value": "Paper Lanterns"
+              }
+            ],
+            "gap": 2,
+            "type": "stack"
+          },
+          {
+            "axis": "v",
+            "children": [
+              {
+                "action_id": "pick-p-pl2",
+                "image": {
+                  "alt": "Cover of Morning light",
+                  "url": "https://covers.example.com/pl2.jpg"
+                },
+                "label": "Morning light",
+                "plugin": {
+                  "args": {
+                    "replace": true,
+                    "uri": "spotify:playlist:pl2"
+                  },
+                  "tool": "play"
+                },
+                "type": "action"
+              },
+              {
+                "style": "caption",
+                "tone": "muted",
+                "type": "text",
+                "value": "Playlist"
+              }
+            ],
+            "gap": 2,
+            "type": "stack"
+          },
+          {
+            "axis": "v",
+            "children": [
+              {
+                "action_id": "pick-a-al2",
+                "image": {
+                  "alt": "Cover of Saltbox",
+                  "url": "https://covers.example.com/al2.jpg"
+                },
+                "label": "Saltbox",
+                "plugin": {
+                  "args": {
+                    "replace": true,
+                    "uri": "spotify:album:al2"
+                  },
+                  "tool": "play"
+                },
+                "type": "action"
+              },
+              {
+                "style": "caption",
+                "tone": "muted",
+                "type": "text",
+                "value": "The Low Tide Choir"
+              }
+            ],
+            "gap": 2,
+            "type": "stack"
+          },
+          {
+            "axis": "v",
+            "children": [
+              {
+                "action_id": "pick-p-pl3",
+                "image": {
+                  "alt": "Cover of Greenhouse",
+                  "url": "https://covers.example.com/pl3.jpg"
+                },
+                "label": "Greenhouse",
+                "plugin": {
+                  "args": {
+                    "replace": true,
+                    "uri": "spotify:playlist:pl3"
+                  },
+                  "tool": "play"
+                },
+                "type": "action"
+              },
+              {
+                "style": "caption",
+                "tone": "muted",
+                "type": "text",
+                "value": "Playlist"
+              }
+            ],
+            "gap": 2,
+            "type": "stack"
+          },
+          {
+            "axis": "v",
+            "children": [
+              {
+                "action_id": "pick-a-al3",
+                "image": {
+                  "alt": "Cover of Kindling",
+                  "url": "https://covers.example.com/al3.jpg"
+                },
+                "label": "Kindling",
+                "plugin": {
+                  "args": {
+                    "replace": true,
+                    "uri": "spotify:album:al3"
+                  },
+                  "tool": "play"
+                },
+                "type": "action"
+              },
+              {
+                "style": "caption",
+                "tone": "muted",
+                "type": "text",
+                "value": "Marrow & Pine"
+              }
+            ],
+            "gap": 2,
+            "type": "stack"
+          }
+        ],
+        "columns": 3,
+        "gap": 10,
+        "type": "grid"
+      },
+      {
+        "axis": "h",
+        "children": [
+          {
+            "action_id": "more",
+            "label": "More…",
+            "sheet": {
+              "args": {
+                "from": "music"
+              },
+              "view": "library"
+            },
+            "type": "action"
+          },
+          {
+            "action_id": "aim-music",
+            "grow": 1,
+            "icon": "speaker",
+            "label": "Plays on Kitchen + Den",
+            "sheet": {
+              "args": {
+                "from": "aim-music"
+              },
+              "view": "target_sheet"
+            },
+            "type": "action"
+          }
+        ],
+        "gap": 10,
+        "type": "stack"
+      }
+    ],
+    "gap": 12,
+    "type": "stack"
+  },
+  "span": 1,
+  "title": "Your music"
+}

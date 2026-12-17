@@ -1,0 +1,580 @@
+{
+  "column": 1,
+  "detail": "“night”",
+  "ok": true,
+  "root": {
+    "axis": "v",
+    "children": [
+      {
+        "compose": {
+          "placeholder": "Artist, album, playlist or track",
+          "plugin": {
+            "args": {
+              "q": "{{input.text}}"
+            },
+            "tool": "find"
+          }
+        },
+        "id": "search",
+        "items": [],
+        "type": "list"
+      },
+      {
+        "axis": "h",
+        "children": [
+          {
+            "action_id": "again-harbor",
+            "label": "harbor",
+            "plugin": {
+              "args": {
+                "q": "harbor"
+              },
+              "tool": "find"
+            },
+            "type": "action"
+          },
+          {
+            "action_id": "again-lanterns",
+            "label": "lanterns",
+            "plugin": {
+              "args": {
+                "q": "lanterns"
+              },
+              "tool": "find"
+            },
+            "type": "action"
+          },
+          {
+            "action_id": "clear",
+            "label": "Clear",
+            "plugin": {
+              "args": {
+                "clear": true
+              },
+              "tool": "find"
+            },
+            "tone": "muted",
+            "type": "action"
+          }
+        ],
+        "gap": 8,
+        "type": "stack"
+      },
+      {
+        "style": "label",
+        "type": "text",
+        "value": "Artists"
+      },
+      {
+        "actions": [
+          {
+            "effect": "keep",
+            "icon": "check",
+            "id": "play",
+            "label": "Play",
+            "plugin": {
+              "args": {
+                "replace": true,
+                "uri": "{{item.ref}}"
+              },
+              "tool": "play"
+            },
+            "tone": "accent"
+          },
+          {
+            "effect": "keep",
+            "icon": "pin",
+            "id": "next",
+            "label": "Play next",
+            "plugin": {
+              "args": {
+                "action": "add",
+                "next": true,
+                "uri": "{{item.ref}}"
+              },
+              "tool": "queue"
+            }
+          },
+          {
+            "effect": "keep",
+            "icon": "clock",
+            "id": "queue",
+            "label": "Add to queue",
+            "plugin": {
+              "args": {
+                "action": "add",
+                "uri": "{{item.ref}}"
+              },
+              "tool": "queue"
+            }
+          },
+          {
+            "effect": "keep",
+            "icon": "reply",
+            "id": "on",
+            "label": "Play on…",
+            "options": [
+              {
+                "args": {
+                  "room": "Den"
+                },
+                "label": "Den"
+              },
+              {
+                "args": {
+                  "room": "Kitchen"
+                },
+                "label": "Kitchen"
+              },
+              {
+                "args": {
+                  "room": "Living Room"
+                },
+                "label": "Living Room"
+              },
+              {
+                "args": {
+                  "room": "Study"
+                },
+                "label": "Study"
+              },
+              {
+                "args": {
+                  "device": "Pocket Phone"
+                },
+                "label": "Pocket Phone"
+              },
+              {
+                "args": {
+                  "device": "Desk Laptop"
+                },
+                "label": "Desk Laptop"
+              }
+            ],
+            "plugin": {
+              "args": {
+                "replace": true,
+                "uri": "{{item.ref}}"
+              },
+              "tool": "play"
+            }
+          }
+        ],
+        "id": "found-artists",
+        "items": [
+          {
+            "id": "a-ar1",
+            "image": {
+              "alt": "Picture of Glasshouse Radio",
+              "url": "https://covers.example.com/ar1.jpg"
+            },
+            "ref": "spotify:artist:ar1",
+            "sheet": {
+              "args": {
+                "id": "ar1",
+                "name": "Glasshouse Radio"
+              },
+              "view": "artist"
+            },
+            "subtitle": "Artist",
+            "title": "Glasshouse Radio"
+          }
+        ],
+        "leading": [
+          "play",
+          "next"
+        ],
+        "max_rows": 1,
+        "menu": [
+          "next",
+          "queue",
+          "on"
+        ],
+        "type": "list"
+      },
+      {
+        "style": "label",
+        "type": "text",
+        "value": "Albums"
+      },
+      {
+        "actions": [
+          {
+            "effect": "keep",
+            "icon": "check",
+            "id": "play",
+            "label": "Play",
+            "plugin": {
+              "args": {
+                "replace": true,
+                "uri": "{{item.ref}}"
+              },
+              "tool": "play"
+            },
+            "tone": "accent"
+          },
+          {
+            "effect": "keep",
+            "icon": "pin",
+            "id": "next",
+            "label": "Play next",
+            "plugin": {
+              "args": {
+                "action": "add",
+                "next": true,
+                "uri": "{{item.ref}}"
+              },
+              "tool": "queue"
+            }
+          },
+          {
+            "effect": "keep",
+            "icon": "clock",
+            "id": "queue",
+            "label": "Add to queue",
+            "plugin": {
+              "args": {
+                "action": "add",
+                "uri": "{{item.ref}}"
+              },
+              "tool": "queue"
+            }
+          },
+          {
+            "effect": "keep",
+            "icon": "reply",
+            "id": "on",
+            "label": "Play on…",
+            "options": [
+              {
+                "args": {
+                  "room": "Den"
+                },
+                "label": "Den"
+              },
+              {
+                "args": {
+                  "room": "Kitchen"
+                },
+                "label": "Kitchen"
+              },
+              {
+                "args": {
+                  "room": "Living Room"
+                },
+                "label": "Living Room"
+              },
+              {
+                "args": {
+                  "room": "Study"
+                },
+                "label": "Study"
+              },
+              {
+                "args": {
+                  "device": "Pocket Phone"
+                },
+                "label": "Pocket Phone"
+              },
+              {
+                "args": {
+                  "device": "Desk Laptop"
+                },
+                "label": "Desk Laptop"
+              }
+            ],
+            "plugin": {
+              "args": {
+                "replace": true,
+                "uri": "{{item.ref}}"
+              },
+              "tool": "play"
+            }
+          }
+        ],
+        "id": "found-albums",
+        "items": [
+          {
+            "id": "a-al9",
+            "image": {
+              "alt": "Cover of Night Signal",
+              "url": "https://covers.example.com/al9.jpg"
+            },
+            "ref": "spotify:album:al9",
+            "subtitle": "Album · Glasshouse Radio",
+            "tap": "play",
+            "title": "Night Signal"
+          }
+        ],
+        "leading": [
+          "play",
+          "next"
+        ],
+        "max_rows": 1,
+        "menu": [
+          "next",
+          "queue",
+          "on"
+        ],
+        "type": "list"
+      },
+      {
+        "style": "label",
+        "type": "text",
+        "value": "Playlists"
+      },
+      {
+        "actions": [
+          {
+            "effect": "keep",
+            "icon": "check",
+            "id": "play",
+            "label": "Play",
+            "plugin": {
+              "args": {
+                "replace": true,
+                "uri": "{{item.ref}}"
+              },
+              "tool": "play"
+            },
+            "tone": "accent"
+          },
+          {
+            "effect": "keep",
+            "icon": "pin",
+            "id": "next",
+            "label": "Play next",
+            "plugin": {
+              "args": {
+                "action": "add",
+                "next": true,
+                "uri": "{{item.ref}}"
+              },
+              "tool": "queue"
+            }
+          },
+          {
+            "effect": "keep",
+            "icon": "clock",
+            "id": "queue",
+            "label": "Add to queue",
+            "plugin": {
+              "args": {
+                "action": "add",
+                "uri": "{{item.ref}}"
+              },
+              "tool": "queue"
+            }
+          },
+          {
+            "effect": "keep",
+            "icon": "reply",
+            "id": "on",
+            "label": "Play on…",
+            "options": [
+              {
+                "args": {
+                  "room": "Den"
+                },
+                "label": "Den"
+              },
+              {
+                "args": {
+                  "room": "Kitchen"
+                },
+                "label": "Kitchen"
+              },
+              {
+                "args": {
+                  "room": "Living Room"
+                },
+                "label": "Living Room"
+              },
+              {
+                "args": {
+                  "room": "Study"
+                },
+                "label": "Study"
+              },
+              {
+                "args": {
+                  "device": "Pocket Phone"
+                },
+                "label": "Pocket Phone"
+              },
+              {
+                "args": {
+                  "device": "Desk Laptop"
+                },
+                "label": "Desk Laptop"
+              }
+            ],
+            "plugin": {
+              "args": {
+                "replace": true,
+                "uri": "{{item.ref}}"
+              },
+              "tool": "play"
+            }
+          }
+        ],
+        "id": "found-playlists",
+        "items": [
+          {
+            "id": "p-pl9",
+            "image": {
+              "alt": "Cover of Night drive",
+              "url": "https://covers.example.com/pl9.jpg"
+            },
+            "ref": "spotify:playlist:pl9",
+            "subtitle": "Playlist · Tide Tables · 12 tracks",
+            "tap": "play",
+            "title": "Night drive"
+          }
+        ],
+        "leading": [
+          "play",
+          "next"
+        ],
+        "max_rows": 1,
+        "menu": [
+          "next",
+          "queue",
+          "on"
+        ],
+        "type": "list"
+      },
+      {
+        "style": "label",
+        "type": "text",
+        "value": "Tracks"
+      },
+      {
+        "actions": [
+          {
+            "effect": "keep",
+            "icon": "check",
+            "id": "play",
+            "label": "Play",
+            "plugin": {
+              "args": {
+                "replace": true,
+                "uri": "{{item.ref}}"
+              },
+              "tool": "play"
+            },
+            "tone": "accent"
+          },
+          {
+            "effect": "keep",
+            "icon": "pin",
+            "id": "next",
+            "label": "Play next",
+            "plugin": {
+              "args": {
+                "action": "add",
+                "next": true,
+                "uri": "{{item.ref}}"
+              },
+              "tool": "queue"
+            }
+          },
+          {
+            "effect": "keep",
+            "icon": "clock",
+            "id": "queue",
+            "label": "Add to queue",
+            "plugin": {
+              "args": {
+                "action": "add",
+                "uri": "{{item.ref}}"
+              },
+              "tool": "queue"
+            }
+          },
+          {
+            "effect": "keep",
+            "icon": "reply",
+            "id": "on",
+            "label": "Play on…",
+            "options": [
+              {
+                "args": {
+                  "room": "Den"
+                },
+                "label": "Den"
+              },
+              {
+                "args": {
+                  "room": "Kitchen"
+                },
+                "label": "Kitchen"
+              },
+              {
+                "args": {
+                  "room": "Living Room"
+                },
+                "label": "Living Room"
+              },
+              {
+                "args": {
+                  "room": "Study"
+                },
+                "label": "Study"
+              },
+              {
+                "args": {
+                  "device": "Pocket Phone"
+                },
+                "label": "Pocket Phone"
+              },
+              {
+                "args": {
+                  "device": "Desk Laptop"
+                },
+                "label": "Desk Laptop"
+              }
+            ],
+            "plugin": {
+              "args": {
+                "replace": true,
+                "uri": "{{item.ref}}"
+              },
+              "tool": "play"
+            }
+          }
+        ],
+        "id": "found-tracks",
+        "items": [
+          {
+            "id": "t-trk036",
+            "image": {
+              "alt": "Cover of Night Signal",
+              "url": "https://covers.example.com/trk036.jpg"
+            },
+            "meta": "3:34",
+            "ref": "spotify:track:trk036",
+            "subtitle": "Glasshouse Radio",
+            "tap": "play",
+            "title": "Night Signal"
+          }
+        ],
+        "leading": [
+          "play",
+          "next"
+        ],
+        "max_rows": 1,
+        "menu": [
+          "next",
+          "queue",
+          "on"
+        ],
+        "type": "list"
+      }
+    ],
+    "gap": 10,
+    "type": "stack"
+  },
+  "span": 1,
+  "title": "Find music"
+}

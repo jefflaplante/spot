@@ -1,0 +1,102 @@
+{
+  "column": 3,
+  "ok": true,
+  "root": {
+    "axis": "v",
+    "children": [
+      {
+        "actions": [
+          {
+            "effect": "remove",
+            "icon": "trash",
+            "id": "remove",
+            "label": "Remove",
+            "plugin": {
+              "args": {
+                "action": "remove",
+                "at": "{{item.ref}}",
+                "room": "Kitchen"
+              },
+              "tool": "queue"
+            },
+            "tone": "crit"
+          },
+          {
+            "effect": "keep",
+            "icon": "check",
+            "id": "jump",
+            "label": "Play now",
+            "plugin": {
+              "args": {
+                "action": "jump",
+                "at": "{{item.ref}}",
+                "room": "Kitchen"
+              },
+              "tool": "queue"
+            },
+            "tone": "accent"
+          },
+          {
+            "effect": "keep",
+            "icon": "pin",
+            "id": "upnext",
+            "label": "Play next",
+            "plugin": {
+              "args": {
+                "action": "play_next",
+                "at": "{{item.ref}}",
+                "room": "Kitchen"
+              },
+              "tool": "queue"
+            }
+          }
+        ],
+        "empty": "Nothing queued.",
+        "id": "queue",
+        "items": [
+          {
+            "id": "q-trk002",
+            "meta": "3:21",
+            "ref": "2:trk002",
+            "subtitle": "Paper Lanterns",
+            "title": "Paper Boats"
+          },
+          {
+            "id": "q-trk003",
+            "meta": "3:09",
+            "ref": "3:trk003",
+            "subtitle": "The Low Tide Choir",
+            "title": "Good Company"
+          },
+          {
+            "id": "q4",
+            "leading": [],
+            "meta": "4:00",
+            "subtitle": "The Night Ferry",
+            "title": "Harbor Lights",
+            "trailing": []
+          }
+        ],
+        "leading": [
+          "jump",
+          "upnext"
+        ],
+        "max_rows": 8,
+        "trailing": [
+          "remove"
+        ],
+        "type": "list"
+      },
+      {
+        "style": "caption",
+        "tone": "muted",
+        "type": "text",
+        "value": "11 min left"
+      }
+    ],
+    "gap": 10,
+    "type": "stack"
+  },
+  "span": 1,
+  "title": "Up next"
+}
