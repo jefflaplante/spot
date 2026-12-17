@@ -136,6 +136,9 @@ func TestThroughTheGateway(t *testing.T) {
 	}
 	w := newWorld(t)
 	w.sonos.Start("Kitchen", w.tracks(0, 3)...)
+	// Build first: with HOME in a temporary directory, go would fill a
+	// module cache there whose read-only files the test cannot clean up.
+	bin := plugintest.Build(t, "./cmd/spot")
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	env := map[string]string{"XDG_CONFIG_HOME": filepath.Join(home, ".config"), "XDG_DATA_HOME": filepath.Join(home, ".local", "share")}
@@ -143,7 +146,7 @@ func TestThroughTheGateway(t *testing.T) {
 		"SPOTIFY_TOKEN_URL", "SPOTIFY_AUTH_URL", "SPOTIFY_ID", "SPOTIFY_SECRET"} {
 		env[k] = os.Getenv(k)
 	}
-	g := &plugintest.Gateway{Path: plugintest.Build(t, "./cmd/spot"), Name: "spot", Env: env}
+	g := &plugintest.Gateway{Path: bin, Name: "spot", Env: env}
 
 	m, err := g.Manifest()
 	if err != nil {
