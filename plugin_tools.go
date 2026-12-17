@@ -17,10 +17,11 @@ import (
 // call's Guard first.
 
 // tileViews are the views shown as tiles; a write call may change any.
-var tileViews = []string{"now", "now_compact", "rooms", "next", "foryou", "recent", "limits"}
+var tileViews = []string{"now", "now_compact", "music", "find", "rooms", "next", "foryou", "recent", "limits"}
 
 func pluginTools() []pluginTool {
 	const roomProp = `"room":{"type":"string","description":"A room name. Left out: where music plays now."}`
+	const startProp = `"room":{"type":"string","description":"A room name. Left out: where spot_target says music starts (the room in use, else the one last used, else the default room)."}`
 	return []pluginTool{
 		{name: "now", desc: "What is playing in every room and on every Spotify device, with position and queue place.",
 			schema: `"properties":{}`, run: toolNow},
@@ -28,6 +29,8 @@ func pluginTools() []pluginTool {
 			schema: `"properties":{}`, run: toolNow},
 		{name: "paths", desc: "Where spot keeps its files and what chose each place: the token, the config and the database, the environment variables consulted (never a secret's value), and any older place that still holds spot's files. For checking that the command line and the plugin use the same files. Reads only.",
 			schema: `"properties":{}`, run: toolPaths},
+		{name: "find", desc: "Search Spotify for artists, albums, playlists and tracks at once, and show the answer on the Music page's Find music tile. Returns spotify: addresses to pass to spot_play as uri. clear true empties the tile.",
+			schema: `"properties":{"q":{"type":"string","description":"Words to search for."},"clear":{"type":"boolean"}}`, run: toolFind},
 		{name: "search", desc: "Search Spotify for tracks. Returns ids to pass to other tools.",
 			schema: `"properties":{"query":{"type":"string"},"limit":{"type":"integer","minimum":1,"maximum":20}},"required":["query"]`, run: toolSearch},
 		{name: "history", desc: "What was played here, newest first, from spot's own log.",
@@ -51,8 +54,10 @@ func pluginTools() []pluginTool {
 		{name: "rabbithole", desc: "Walk from a seed artist to related artists the owner likes. Suggests only.",
 			schema: `"properties":{"seed":{"type":"string"},"length":{"type":"integer"}}`, run: toolRabbithole},
 
-		{name: "play", write: true, desc: "Start music in a room: words to search for (query), a playlist, an album, a draft, a list of track ids, or what: daily, fresh or mix. Give exactly one. Refused outside a conversation with the owner and in quiet hours. Replaces a playing queue only with replace true.",
-			schema: `"properties":{` + roomProp + `,"query":{"type":"string"},"playlist":{"type":"string"},"album":{"type":"string"},"draft":{"type":"string"},"what":{"type":"string","enum":["daily","fresh","mix"]},"tracks":{"type":"array","items":{"type":"string"},"description":"Track ids or spotify:track: URIs, in order."},"name":{"type":"string","description":"What to call a list of tracks."},"replace":{"type":"boolean"}}`, run: toolPlay},
+		{name: "play", write: true, desc: "Start music: words to search for (query), a playlist, an album, a draft, a list of track ids, a spotify: address (uri: a playlist, album, artist or track), or what: daily, fresh, mix (around seed when given), or for the artist in seed: artist (top tracks), deeper (album cuts) or rabbithole (a walk to related artists). Give exactly one. It plays in room, or on a Spotify device (a phone, a computer), or where spot_target says when neither is given. Refused outside a conversation with the owner and in quiet hours. Replaces a playing queue only with replace true.",
+			schema: `"properties":{` + startProp + `,"device":{"type":"string","description":"A Spotify Connect device, in place of a room."},"query":{"type":"string"},"playlist":{"type":"string"},"album":{"type":"string"},"draft":{"type":"string"},"what":{"type":"string","enum":["daily","fresh","mix","artist","deeper","rabbithole"]},"seed":{"type":"string","description":"An artist's name or spotify:artist: address (for mix, a track's too)."},"uri":{"type":"string","description":"A spotify:playlist:, spotify:album:, spotify:artist: or spotify:track: address."},"tracks":{"type":"array","items":{"type":"string"},"description":"Track ids or spotify:track: URIs, in order."},"name":{"type":"string","description":"What to call a list of tracks."},"replace":{"type":"boolean"}}`, run: toolPlay},
+		{name: "target", write: true, desc: "Where music starts when a play names no room. With no arguments it says where. room or device picks it, as the owner does on the Music page. default true also writes that room into spot's config as the default room; only the owner may do that.",
+			schema: `"properties":{"room":{"type":"string"},"device":{"type":"string","description":"A Spotify Connect device in reach."},"default":{"type":"boolean"}}`, run: toolTarget},
 		{name: "transport", write: true, desc: "pause, resume, stop, next or previous, in a room's group or on a Spotify device. resume starts music, so it is limited like play.",
 			schema: `"properties":{"action":{"type":"string","enum":["pause","resume","stop","next","previous"]},` + roomProp + `,"device":{"type":"string","description":"A Spotify Connect device, in place of a room."}},"required":["action"]`, run: toolTransport},
 		{name: "volume", write: true, desc: "Set the volume (level 0 to 100, or change by a step) of a room, of a room's whole group (group true) or of a Spotify device, or mute and unmute. The agent's level is capped.",
@@ -61,8 +66,8 @@ func pluginTools() []pluginTool {
 			schema: `"properties":{"play_in":{"description":"Room names: a list, or one string with commas.","anyOf":[{"type":"array","items":{"type":"string"}},{"type":"string"}]},"from":{"type":"string","description":"A room of the group to change, when more than one group plays."},"toggle":{"type":"string","description":"Add this room to the music, or take it out."}}`, run: toolRoomsSet},
 		{name: "rooms_move", write: true, desc: "Move the music: to other rooms, or between the rooms and a Spotify device (a phone, a computer), keeping the track, the place in it and the queue. Limited like play.",
 			schema: `"properties":{"to":{"description":"Room names (a list or one string with commas) or one device name.","anyOf":[{"type":"array","items":{"type":"string"}},{"type":"string"}]},"from":{"type":"string"}},"required":["to"]`, run: toolRoomsMove},
-		{name: "queue", write: true, desc: "The queue of a room's group: show it, add tracks to its end, or by position remove one, play one next, or jump to one.",
-			schema: `"properties":{"action":{"type":"string","enum":["show","add","remove","play_next","jump"]},` + roomProp + `,"query":{"type":"string"},"tracks":{"type":"array","items":{"type":"string"}},"position":{"type":["integer","string"],"description":"1-based place in the queue."},"at":{"type":"string","description":"position:trackid, as a row gives it."}},"required":["action"]`, run: toolQueue},
+		{name: "queue", write: true, desc: "The queue of a room's group: show it, add to it (tracks, words to search for, or uri: a whole playlist or album, an artist's top tracks or a track; at its end, or with next true right after the track playing), or by position remove one, play one next, or jump to one.",
+			schema: `"properties":{"action":{"type":"string","enum":["show","add","remove","play_next","jump"]},` + startProp + `,"query":{"type":"string"},"tracks":{"type":"array","items":{"type":"string"}},"uri":{"type":"string","description":"For add: a spotify:playlist:, spotify:album:, spotify:artist: or spotify:track: address."},"next":{"type":"boolean","description":"For add with uri: put it right after the track playing."},"position":{"type":["integer","string"],"description":"1-based place in the queue."},"at":{"type":"string","description":"position:trackid, as a row gives it."}},"required":["action"]`, run: toolQueue},
 		{name: "feedback", write: true, desc: "Record the owner's verdict on a track (love, hate, skip-forever): the one playing, or one named by query.",
 			schema: `"properties":{"verdict":{"type":"string","enum":["love","hate","skip-forever"]},"query":{"type":"string"},` + roomProp + `,"note":{"type":"string"}},"required":["verdict"]`, run: toolFeedback},
 		{name: "mark", write: true, desc: "Keep a note on the track playing now.",
@@ -490,23 +495,28 @@ func toolRabbithole(ctx context.Context, c *pluginCall) (string, any, error) {
 
 // ---- writes
 
-func toolPlay(ctx context.Context, c *pluginCall) (string, any, error) {
-	var a struct {
-		Room     string   `json:"room"`
-		Query    string   `json:"query"`
-		Playlist string   `json:"playlist"`
-		Album    string   `json:"album"`
-		Draft    flexWord `json:"draft"`
-		What     string   `json:"what"`
-		Tracks   []string `json:"tracks"`
-		Name     string   `json:"name"`
-		Replace  bool     `json:"replace"`
-	}
-	if err := c.decode(&a); err != nil {
-		return "", nil, err
-	}
+// playArgs are what a play names: exactly one of the things to play, and
+// optionally where.
+type playArgs struct {
+	Room     string   `json:"room"`
+	Device   string   `json:"device"`
+	Query    string   `json:"query"`
+	Playlist string   `json:"playlist"`
+	Album    string   `json:"album"`
+	Draft    flexWord `json:"draft"`
+	What     string   `json:"what"`
+	Seed     string   `json:"seed"`
+	URI      string   `json:"uri"`
+	Tracks   []string `json:"tracks"`
+	Name     string   `json:"name"`
+	Replace  bool     `json:"replace"`
+}
+
+// one checks that a play names exactly one thing and turns a spotify:
+// address into the argument it stands for.
+func (a *playArgs) one() error {
 	given := 0
-	for _, s := range []string{a.Query, a.Playlist, a.Album, string(a.Draft), a.What} {
+	for _, s := range []string{a.Query, a.Playlist, a.Album, string(a.Draft), a.What, a.URI} {
 		if strings.TrimSpace(s) != "" {
 			given++
 		}
@@ -515,12 +525,44 @@ func toolPlay(ctx context.Context, c *pluginCall) (string, any, error) {
 		given++
 	}
 	if given != 1 {
-		return "", nil, errors.New("give exactly one of query, playlist, album, draft, tracks or what")
+		return errors.New("give exactly one of query, playlist, album, draft, tracks, uri or what")
 	}
-	room, err := c.room(ctx, a.Room)
+	if a.URI == "" {
+		return nil
+	}
+	uri := strings.TrimSpace(a.URI)
+	switch kind, _ := uriKind(uri); kind {
+	case "playlist":
+		a.Playlist = uri
+	case "album":
+		a.Album = uri
+	case "track":
+		a.Query = uri
+	case "artist":
+		a.What, a.Seed = "artist", uri
+	default:
+		return fmt.Errorf("uri must be a spotify:playlist:, spotify:album:, spotify:artist: or spotify:track: address, not %q", a.URI)
+	}
+	a.URI = ""
+	return nil
+}
+
+func toolPlay(ctx context.Context, c *pluginCall) (string, any, error) {
+	var a playArgs
+	if err := c.decode(&a); err != nil {
+		return "", nil, err
+	}
+	if err := a.one(); err != nil {
+		return "", nil, err
+	}
+	where, err := c.playWhere(ctx, a.Room, a.Device)
 	if err != nil {
 		return "", nil, err
 	}
+	if where.Device != "" {
+		return c.playOnDevice(ctx, where.Device, &a)
+	}
+	room := where.Room
 	g, err := c.groupOf(ctx, room)
 	if err != nil {
 		return "", nil, err
@@ -537,15 +579,19 @@ func toolPlay(ctx context.Context, c *pluginCall) (string, any, error) {
 	var res *PlayResult
 	var tracks []*trackInfo
 	var reasons map[string]string
-	label := ""
 	switch {
 	case a.Query != "":
 		if err := PlayViaSonos(ctx, a.Query, room, WithContinue()); err != nil {
 			return "", nil, err
 		}
-		c.guard.Note(ctx, fmt.Sprintf("Played %q in %s", a.Query, strings.Join(rooms, ", ")))
+		what := strconv.Quote(a.Query)
+		if kind, _ := uriKind(a.Query); kind == "track" {
+			what = seedName(ctx, a.Query)
+		}
+		c.guard.Note(ctx, fmt.Sprintf("Played %s in %s", what, strings.Join(rooms, ", ")))
 		_ = SaveState(ctx, sourceKey, playSource{})
-		return "Playing " + strconv.Quote(a.Query) + " in " + strings.Join(rooms, ", ") + "." + note, nil, nil
+		rememberAim(ctx, room, "", false)
+		return "Playing " + what + " in " + strings.Join(rooms, ", ") + "." + note, nil, nil
 	case a.Playlist != "":
 		res, err = PlayPlaylist(ctx, room, a.Playlist)
 	case a.Album != "":
@@ -563,60 +609,111 @@ func toolPlay(ctx context.Context, c *pluginCall) (string, any, error) {
 			res, err = PlayDraft(ctx, room, string(a.Draft))
 		}
 	case a.What != "":
-		switch a.What {
-		case "daily", "fresh":
-			key := dailyKey
-			label = "Daily"
-			if a.What == "fresh" {
-				key, label = freshKey, "Fresh"
-			}
-			built := loadBuilt(ctx, key)
-			if built == nil {
-				if err = rebuildLists(ctx, c.caller.now()); err == nil {
-					built = loadBuilt(ctx, key)
-				}
-			}
-			if err == nil && built == nil {
-				err = errors.New(label + " has nothing in it yet")
-			}
-			if err == nil {
-				tracks = infosOf(built.Tracks)
-			}
-		case "mix":
-			label = "Mix"
-			tracks, err = Mix(ctx, MixOptions{Length: 30})
-		default:
-			err = fmt.Errorf("what must be daily, fresh or mix, not %q", a.What)
-		}
-		if err == nil {
+		var label string
+		if tracks, label, err = c.listFor(ctx, a.What, a.Seed); err == nil {
 			res, err = PlayTracks(ctx, room, tracks, a.What, label, "plugin-"+a.What)
 		}
 	default:
-		var uris []string
-		for _, id := range a.Tracks {
-			uris = append(uris, strings.TrimPrefix(trackURI(id), "spotify:track:"))
+		var label string
+		if tracks, label, err = c.namedTracks(ctx, a.Tracks, a.Name); err == nil {
+			res, err = PlayTracks(ctx, room, tracks, "tracks", label, "plugin-tracks")
 		}
-		byID := tracksByID(ctx, uris)
-		for _, id := range uris {
-			if t := byID[id]; t != nil {
-				tracks = append(tracks, t)
-			}
-		}
-		if len(tracks) == 0 {
-			return "", nil, errors.New("none of those track ids were found")
-		}
-		label = a.Name
-		if label == "" {
-			label = fmt.Sprintf("%d tracks", len(tracks))
-		}
-		res, err = PlayTracks(ctx, room, tracks, "tracks", label, "plugin-tracks")
 	}
 	if err != nil {
 		return "", nil, err
 	}
 	rememberSource(ctx, coordinator, res.Name, c.caller.Origin, tracks, reasons)
+	rememberAim(ctx, room, "", false)
 	c.guard.Note(ctx, fmt.Sprintf("Played %s in %s", res.Name, strings.Join(res.Rooms, ", ")))
 	return res.Summary() + note, res, nil
+}
+
+// namedTracks reads the tracks a call lists by id.
+func (c *pluginCall) namedTracks(ctx context.Context, ids []string, name string) ([]*trackInfo, string, error) {
+	var bare []string
+	for _, id := range ids {
+		bare = append(bare, strings.TrimPrefix(trackURI(id), "spotify:track:"))
+	}
+	byID := tracksByID(ctx, bare)
+	var tracks []*trackInfo
+	for _, id := range bare {
+		if t := byID[id]; t != nil {
+			tracks = append(tracks, t)
+		}
+	}
+	if len(tracks) == 0 {
+		return nil, "", errors.New("none of those track ids were found")
+	}
+	if name == "" {
+		name = fmt.Sprintf("%d tracks", len(tracks))
+	}
+	return tracks, name, nil
+}
+
+// playOnDevice starts what a play names on a Spotify Connect device (a
+// phone, a computer): the tracks are handed to Spotify, which plays them
+// there.
+func (c *pluginCall) playOnDevice(ctx context.Context, device string, a *playArgs) (string, any, error) {
+	if err := c.guard.Start(ctx, nil, "play on "+device); err != nil {
+		return "", nil, err
+	}
+	var tracks []*trackInfo
+	var err error
+	res := &PlayResult{}
+	source := "plugin-tracks"
+	switch {
+	case a.Query != "":
+		if err := Play(ctx, a.Query, device, WithContinue()); err != nil {
+			return "", nil, err
+		}
+		what := strconv.Quote(a.Query)
+		if kind, _ := uriKind(a.Query); kind == "track" {
+			what = seedName(ctx, a.Query)
+		}
+		rememberAim(ctx, "", device, false)
+		c.guard.Note(ctx, fmt.Sprintf("Played %s on %s", what, device))
+		return "Playing " + what + " on " + device + ".", nil, nil
+	case a.Playlist != "":
+		var pl *sp.SimplePlaylist
+		if pl, err = resolvePlaylist(ctx, a.Playlist); err == nil {
+			res = &PlayResult{Kind: "playlist", Name: pl.Name, URI: "spotify:playlist:" + string(pl.ID), Image: pickCover(pl.Images)}
+			source = "playlist"
+			tracks, err = playlistTracks(ctx, pl.ID)
+		}
+	case a.Album != "":
+		var full *sp.FullAlbum
+		if full, err = resolveAlbum(ctx, a.Album); err == nil {
+			res, source, tracks = albumResult(full), "album", albumTracks(full)
+		}
+	case a.Draft != "":
+		var d *Draft
+		if d, err = GetDraft(ctx, string(a.Draft)); err == nil {
+			res, source = &PlayResult{Kind: "draft", Name: d.Name}, "draft"
+			for _, t := range d.Tracks {
+				tracks = append(tracks, &trackInfo{TrackID: t.ID, Title: t.Title, Artist: t.Artist, Album: t.Album,
+					ImageURL: t.ImageURL, DurationMS: t.DurationMS})
+			}
+		}
+	case a.What != "":
+		res.Kind, source = a.What, "plugin-"+a.What
+		tracks, res.Name, err = c.listFor(ctx, a.What, a.Seed)
+	default:
+		res.Kind = "tracks"
+		tracks, res.Name, err = c.namedTracks(ctx, a.Tracks, a.Name)
+	}
+	if err != nil {
+		return "", nil, err
+	}
+	if res, err = PlayOnDevice(ctx, device, tracks, res, source); err != nil {
+		return "", nil, err
+	}
+	rememberAim(ctx, "", device, false)
+	c.guard.Note(ctx, fmt.Sprintf("Played %s on %s", res.Name, device))
+	n := ""
+	if res.Tracks > 0 {
+		n = " (" + strconv.Itoa(res.Tracks) + " tracks)"
+	}
+	return "Playing " + res.Name + n + " on " + device + ".", res, nil
 }
 
 // flexWord is a name or id an argument may carry as a string or a number.
@@ -916,6 +1013,12 @@ func toolRoomsMove(ctx context.Context, c *pluginCall) (string, any, error) {
 	if err != nil {
 		return "", nil, err
 	}
+	// The music is there now, so the next play goes there too.
+	if len(rooms) > 0 {
+		rememberAim(ctx, rooms[0], "", false)
+	} else {
+		rememberAim(ctx, "", a.To[0], false)
+	}
 	c.guard.Note(ctx, res.Summary())
 	return res.Summary() + note, res, nil
 }
@@ -926,16 +1029,22 @@ func toolQueue(ctx context.Context, c *pluginCall) (string, any, error) {
 		Room     string   `json:"room"`
 		Query    string   `json:"query"`
 		Tracks   []string `json:"tracks"`
+		URI      string   `json:"uri"`
+		Next     bool     `json:"next"`
 		Position flexInt  `json:"position"`
 		At       string   `json:"at"`
 	}
 	if err := c.decode(&a); err != nil {
 		return "", nil, err
 	}
-	room, err := c.room(ctx, a.Room)
+	where, err := c.playWhere(ctx, a.Room, "")
 	if err != nil {
 		return "", nil, err
 	}
+	if where.Device != "" {
+		return "", nil, fmt.Errorf("the queue on %s is Spotify's to change; name a room", where.Device)
+	}
+	room := where.Room
 	switch a.Action {
 	case "show":
 		q, err := LoadQueue(ctx, room)
@@ -955,6 +1064,12 @@ func toolQueue(ctx context.Context, c *pluginCall) (string, any, error) {
 		}
 		return b.String(), q, nil
 	case "add":
+		if strings.TrimSpace(a.URI) != "" {
+			if a.Query != "" || len(a.Tracks) > 0 {
+				return "", nil, errors.New("give uri, or query and tracks, not both")
+			}
+			return c.queueURI(ctx, room, strings.TrimSpace(a.URI), a.Next)
+		}
 		items := append([]string{}, a.Tracks...)
 		for i := range items {
 			items[i] = trackURI(items[i])
@@ -1336,5 +1451,63 @@ func toolTick(ctx context.Context, c *pluginCall) (string, any, error) {
 			logAction(ctx, c.caller.Origin, "tick", "done", "Rebuilt Daily and Fresh")
 		}
 	}
+	if shelfDue(loadShelf(ctx), now) {
+		if err := rebuildShelf(ctx, now); err != nil {
+			fmt.Fprintln(os.Stderr, "spot: reading the library for Your music:", err)
+		}
+	}
 	return "ok", nil, nil
+}
+
+// queueURI adds an album, a playlist, an artist's top tracks or one track
+// to a room's queue: at its end, or with next right after the track
+// playing.
+func (c *pluginCall) queueURI(ctx context.Context, room, uri string, next bool) (string, any, error) {
+	kind, id := uriKind(uri)
+	var added int
+	var rooms []string
+	var name string
+	var err error
+	switch kind {
+	case "playlist":
+		var pl *sp.SimplePlaylist
+		if pl, err = resolvePlaylist(ctx, uri); err != nil {
+			return "", nil, err
+		}
+		name = pl.Name
+		added, rooms, err = QueueContainer(ctx, room, "playlist", id, pl.Name,
+			func() ([]*trackInfo, error) { return playlistTracks(ctx, pl.ID) }, next)
+	case "album":
+		var full *sp.FullAlbum
+		if full, err = resolveAlbum(ctx, uri); err != nil {
+			return "", nil, err
+		}
+		name = full.Name
+		added, rooms, err = QueueContainer(ctx, room, "album", id, full.Name,
+			func() ([]*trackInfo, error) { return albumTracks(full), nil }, next)
+	case "artist", "track":
+		var tracks []*trackInfo
+		if kind == "artist" {
+			tracks, name, err = c.listFor(ctx, "artist", uri)
+		} else if t := tracksByID(ctx, []string{id})[id]; t != nil {
+			tracks, name = []*trackInfo{t}, t.Title
+		} else {
+			err = fmt.Errorf("track %s was not found", uri)
+		}
+		if err != nil {
+			return "", nil, err
+		}
+		added, rooms, err = QueueTracks(ctx, room, tracks, next)
+	default:
+		return "", nil, fmt.Errorf("uri must be a spotify:playlist:, spotify:album:, spotify:artist: or spotify:track: address, not %q", uri)
+	}
+	if err != nil {
+		return "", nil, err
+	}
+	place := "to the end of the queue"
+	if next {
+		place = "to play next"
+	}
+	c.guard.Note(ctx, fmt.Sprintf("Queued %s in %s", name, strings.Join(rooms, ", ")))
+	return fmt.Sprintf("Added %s (%s) %s in %s.", name, countWord(added, "track"), place, strings.Join(rooms, ", ")), nil, nil
 }

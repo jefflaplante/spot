@@ -37,6 +37,13 @@ type Spotify struct {
 	followed  []string
 	recent    []string
 	nextID    int
+	// saved are the album ids in the user's library, newest first; public
+	// are playlists of other people, found by search and never listed as
+	// the user's; recentFrom is the album or playlist (a spotify: URI) a
+	// recently played track was played from.
+	saved      []string
+	public     []*Playlist
+	recentFrom map[string]string
 
 	// The player: what the active device plays.
 	device  string // id of the active device, "" for none
@@ -60,7 +67,7 @@ type Spotify struct {
 	authSeq       int
 
 	// Fail makes a kind of request answer with a status instead: keys
-	// are "top-tracks", "tracks-batch", "play", "queue". It stands in for
+	// are "top-tracks", "tracks-batch", "play", "queue", "saved-albums". It stands in for
 	// an endpoint Spotify has taken away from an app.
 	Fail map[string]int
 
@@ -98,6 +105,8 @@ type Playlist struct {
 	ID, Name, Description string
 	Public                bool
 	TrackIDs              []string
+	// Owner is who made it, for a playlist that is not the user's.
+	Owner string
 }
 
 // UserID is the fake account's id.
@@ -208,9 +217,24 @@ func (s *Spotify) seed() {
 		{ID: "fakeplaylist00000002", Name: "Morning light", TrackIDs: pick(s.order, 0, 5, 9, 35, 40)},
 	}
 	s.nextID = 3
+	s.public = []*Playlist{
+		{ID: "fakepublic0000000001", Name: "Coast road radio", Description: "Windows down", Public: true, Owner: "Tide Tables",
+			TrackIDs: pick(s.order, 9, 10, 12, 15, 17, 36)},
+		{ID: "fakepublic0000000002", Name: "Paper Lanterns essentials", Public: true, Owner: "Lamplight",
+			TrackIDs: pick(s.order, 0, 1, 2, 5, 6, 7)},
+		{ID: "fakepublic0000000003", Name: "Night drive", Public: true, Owner: "Tide Tables",
+			TrackIDs: pick(s.order, 44, 45, 46, 49, 50, 53)},
+	}
+	s.saved = []string{"fakealbum0000000000502", "fakealbum0000000000301", "fakealbum0000000000101"}
+	s.recentFrom = map[string]string{}
 	s.liked = pick(s.order, 1, 10, 19, 27, 36)
 	s.followed = []string{"fakeartist000000000001", "fakeartist000000000003"}
 	s.recent = pick(s.order, 2, 11, 20, 30, 41, 6)
+	// The newest was played from a saved album, two from a playlist of
+	// someone else's, the rest on their own.
+	s.recentFrom[s.recent[0]] = "spotify:album:" + s.tracks[s.recent[0]].AlbumID
+	s.recentFrom[s.recent[1]] = "spotify:playlist:fakepublic0000000001"
+	s.recentFrom[s.recent[2]] = "spotify:playlist:fakepublic0000000001"
 }
 
 func shares(a, b []string) bool {
@@ -259,8 +283,21 @@ func (s *Spotify) Containers() map[string][]string {
 	for _, p := range s.playlists {
 		out["spotify:playlist:"+p.ID] = append([]string(nil), p.TrackIDs...)
 	}
+	for _, p := range s.public {
+		out["spotify:playlist:"+p.ID] = append([]string(nil), p.TrackIDs...)
+	}
 	return out
 }
+
+// SavedAlbums lists the album ids in the user's library, newest first.
+func (s *Spotify) SavedAlbums() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.saved...)
+}
+
+// Album returns a catalog album.
+func (s *Spotify) Album(id string) *Album { return s.albums[id] }
 
 // PlayOn makes a device play the tracks from the first, as if the user
 // had started them in the Spotify app.
@@ -484,9 +521,13 @@ func (s *Spotify) albumFull(a *Album) obj {
 }
 
 func (s *Spotify) playlistSimple(p *Playlist) obj {
+	owner := obj{"id": UserID, "display_name": "Fake Listener"}
+	if p.Owner != "" {
+		owner = obj{"id": "fake-" + strings.ToLower(strings.ReplaceAll(p.Owner, " ", "-")), "display_name": p.Owner}
+	}
 	return obj{"id": p.ID, "name": p.Name, "description": p.Description, "public": p.Public, "type": "playlist",
 		"uri": "spotify:playlist:" + p.ID, "snapshot_id": "snap", "collaborative": false,
-		"owner":  obj{"id": UserID, "display_name": "Fake Listener"},
+		"owner":  owner,
 		"tracks": obj{"href": "", "total": len(p.TrackIDs)}, "images": s.playlistImages(p)}
 }
 
@@ -852,6 +893,15 @@ func (s *Spotify) route(r *http.Request, path string, body obj) (int, any) {
 		return 200, obj{"albums": page(items, 0, limit, len(albums))}
 
 	// ---- library ----
+	case path == "me/albums" && r.Method == http.MethodGet:
+		if st, ok := s.fail("saved-albums"); ok {
+			return st, nil
+		}
+		var items []obj
+		for _, id := range slice(s.saved, offset, limit) {
+			items = append(items, obj{"added_at": "2026-11-28T08:00:00Z", "album": s.albumFull(s.albums[id])})
+		}
+		return 200, page(items, offset, limit, len(s.saved))
 	case path == "me/tracks" && r.Method == http.MethodGet:
 		var items []obj
 		for _, id := range slice(s.liked, offset, limit) {
@@ -1015,7 +1065,11 @@ func (s *Spotify) playerCommand(r *http.Request, cmd string, body obj) (int, any
 		at := s.clock.Now()
 		for _, id := range s.recent {
 			at = at.Add(-4 * time.Minute)
-			items = append(items, obj{"track": s.trackFull(s.tracks[id]), "played_at": at.UTC().Format("2006-01-02T15:04:05.000Z")})
+			it := obj{"track": s.trackFull(s.tracks[id]), "played_at": at.UTC().Format("2006-01-02T15:04:05.000Z")}
+			if uri := s.recentFrom[id]; uri != "" {
+				it["context"] = obj{"uri": uri, "type": strings.Split(uri, ":")[1], "href": "", "external_urls": obj{}}
+			}
+			items = append(items, it)
 		}
 		return 200, obj{"items": items, "limit": 50, "next": nil, "cursors": obj{"after": "", "before": ""}, "href": ""}
 	}
@@ -1097,6 +1151,11 @@ func (s *Spotify) deviceByID(id string) *Device {
 
 func (s *Spotify) playlistByID(id string) *Playlist {
 	for _, p := range s.playlists {
+		if p.ID == id {
+			return p
+		}
+	}
+	for _, p := range s.public {
 		if p.ID == id {
 			return p
 		}
@@ -1221,6 +1280,14 @@ func (s *Spotify) search(q, typ string, limit int) obj {
 				}
 			}
 			out["albums"] = page(items, 0, limit, len(items))
+		case "playlist":
+			var items []obj
+			for _, p := range append(append([]*Playlist{}, s.public...), s.playlists...) {
+				if match(p.Name+" "+p.Description) && len(items) < limit {
+					items = append(items, s.playlistSimple(p))
+				}
+			}
+			out["playlists"] = page(items, 0, limit, len(items))
 		}
 	}
 	return out

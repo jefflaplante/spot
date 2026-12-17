@@ -45,6 +45,8 @@ type pluginViewDef struct {
 var pluginViews = []pluginViewDef{
 	{name: "now", title: "Now playing", desc: "The track playing, with transport, like and volume.", span: 1, column: 1, draw: viewNow},
 	{name: "now_compact", title: "Now playing", desc: "The track playing in one row, for the Home page.", column: 1, draw: viewNowCompact},
+	{name: "music", title: "Your music", desc: "Six playlists and albums as covers: a tap plays one. Also where music plays.", span: 1, column: 2, draw: viewMusic},
+	{name: "find", title: "Find music", desc: "Search Spotify and play a result with a tap.", span: 1, column: 3, draw: viewFind},
 	{name: "rooms", title: "Rooms", desc: "Every room with its volume, and the other speakers in reach.", span: 1, column: 2, draw: viewRooms},
 	{name: "next", title: "Up next", desc: "The queue after the track playing.", span: 1, column: 3, draw: viewNext},
 	{name: "foryou", title: "For you", desc: "Daily, Fresh and the playlist drafts.", span: 1, column: 3, draw: viewForYou},
@@ -52,6 +54,9 @@ var pluginViews = []pluginViewDef{
 	{name: "limits", title: "The agent and music", desc: "What the agent may do with the music, and what it did.", span: 1, column: 2, draw: viewLimits},
 	{name: "rooms_sheet", title: "Rooms", desc: "Choose the rooms that play, or move the music.", sheet: true, draw: viewRoomsSheet},
 	{name: "draft", title: "Draft", desc: "One playlist draft and its tracks.", sheet: true, draw: viewDraft},
+	{name: "target_sheet", title: "Where music plays", desc: "Choose the room or device music starts on, and the default room.", sheet: true, draw: viewTargetSheet},
+	{name: "library", title: "Your music", desc: "Every playlist and saved album.", sheet: true, draw: viewLibrary},
+	{name: "artist", title: "Artist", desc: "Ways to start one artist's music.", sheet: true, draw: viewArtist},
 }
 
 // renderTiles draws every tile, for comparing before and after a call.
@@ -79,6 +84,9 @@ func changedViews(before, after map[string]string) []string {
 	}
 	if hasString(out, "foryou") {
 		out = append(out, "draft")
+	}
+	if hasString(out, "music") || hasString(out, "rooms") || hasString(out, "now") {
+		out = append(out, "target_sheet", "library", "artist")
 	}
 	return out
 }
@@ -229,9 +237,10 @@ func viewNow(ctx context.Context, v *viewCall) (string, node) {
 	st := v.state
 	g, d := st.focus()
 	if g == nil && d == nil {
-		return "", stack("v", 6,
+		return "", stack("v", 8,
 			text("Nothing is playing.", "tone", "muted"),
-			text("Start something from For you, or ask for it.", "style", "caption", "tone", "muted"))
+			text("Tap a cover in Your music, search in Find music, or ask for something.", "style", "caption", "tone", "muted"),
+			v.playsOn(ctx, "aim-now"))
 	}
 	var t *TrackView
 	var where []string
@@ -458,6 +467,7 @@ func viewRooms(ctx context.Context, v *viewCall) (string, node) {
 	var kids []node
 	first := true
 	speakers := 0
+	at := v.aim(ctx)
 	for gi := range h.Groups {
 		g := &h.Groups[gi]
 		for ri := range g.Rooms {
@@ -509,8 +519,19 @@ func viewRooms(ctx context.Context, v *viewCall) (string, node) {
 				}
 				head = stack("h", 8, text(title, "weight", "medium", "grow", 1), stateLabel(g.State))
 			}
+			// Where the next play goes: said on its room, offered on the others.
+			var line node
+			if hasString(at.Rooms, r.Name) {
+				line = stack("h", 8, text(what, "style", "caption", "tone", "muted", "grow", 1),
+					text("Music starts here", "style", "caption", "tone", "accent"))
+				line["align"] = "center"
+			} else {
+				line = stack("h", 8, text(what, "style", "caption", "tone", "muted", "grow", 1),
+					button("here-"+slug(r.Name), "Play here", "target", node{"room": r.Name}))
+				line["align"] = "center"
+			}
 			kids = append(kids, stack("v", 2, head,
-				text(what, "style", "caption", "tone", "muted"),
+				line,
 				node{"type": "slider", "id": "vol-" + slug(r.Name), "label": label, "value": clampInt(r.Volume, 0, 100),
 					"min": 0, "max": 100, "step": 1, "tone": tone,
 					"plugin": node{"tool": "volume", "args": node{"room": r.Name, "level": "{{input.value}}"}}}))

@@ -27,7 +27,7 @@ import (
 const PluginProtocol = 1
 
 // pluginVersion is reported in the manifest.
-const pluginVersion = "0.6.0"
+const pluginVersion = "0.7.0"
 
 // pluginNow is the clock, replaced in tests.
 var pluginNow = time.Now
@@ -120,7 +120,7 @@ func (c *pluginCall) household(ctx context.Context) (*Household, error) {
 func (c *pluginCall) stale() { c.house = nil }
 
 // room is the room a call means: the one it names, else where music
-// plays, else the configured default.
+// plays, else where it would start (resolveAim).
 func (c *pluginCall) room(ctx context.Context, name string) (string, error) {
 	if strings.TrimSpace(name) != "" {
 		return name, nil
@@ -132,10 +132,11 @@ func (c *pluginCall) room(ctx context.Context, name string) (string, error) {
 	if g, _ := pickFocus(h); g != nil {
 		return g.Coordinator, nil
 	}
-	if c.cfg.DefaultRoom != "" {
-		return c.cfg.DefaultRoom, nil
+	// Nothing plays: the room music would start in.
+	if a := resolveAim(h, c.cfg, loadAim(ctx)); a.Room != "" {
+		return a.Room, nil
 	}
-	return "", fmt.Errorf("name a room: nothing is playing and no default room is set (rooms: %s)", strings.Join(h.RoomNames(), ", "))
+	return "", fmt.Errorf("name a room: nothing is playing, no room was used before and no default room is set (rooms: %s)", strings.Join(h.RoomNames(), ", "))
 }
 
 // groupOf is the group a named room is in.
@@ -283,6 +284,10 @@ func PluginCall(ctx context.Context, tool string, stdin []byte) PluginResult {
 		}
 		res.Changed = changedViews(before, renderTiles(ctx))
 		res.NextTickSeconds = nextTick(st, tool != "tick")
+	}
+	if tool == "find" && err == nil {
+		// A search reads Spotify and no speaker, and shows on one tile.
+		res.Changed = []string{"find"}
 	}
 	return res
 }

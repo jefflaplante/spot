@@ -1002,6 +1002,46 @@ file the values above hold. A file that cannot be read lifts nothing: the
 agent is then refused everything the limits cover. `spot limits` shows the
 limits and what the agent did, was capped at, or was refused.
 
+## Where music plays
+
+A play that names no room goes to the first of these that gives an
+answer:
+
+1. the room or device you picked on the Music page and have not played
+   on yet;
+2. the group that is playing a track, else a phone or computer that is,
+   else a paused group that still holds a track (a room on the
+   television or a radio station does not count);
+3. the room or device a play last started on or the music was last
+   moved to;
+4. `default_room` from the config file;
+5. the only room, when there is one.
+
+When none does, the play is refused with the rooms' names. `spot_play`,
+`spot_queue` and every cover and search result on the Music page use
+this, so a tap starts music without a room being chosen first.
+
+The Music page says where that is ("Plays on Kitchen") on the Your music
+tile and on Now playing when nothing plays. The button opens a sheet of
+the rooms and the Spotify devices in reach; a tap on one picks it. Each
+room of the Rooms tile has **Play here**, which does the same.
+
+To set the default room, either
+
+- open that sheet, pick the room, and tap **Make <room> the default**,
+  which writes `default_room` into the config file and leaves the rest
+  of it as it is; or
+- put it in `~/.config/spot/config.json` yourself:
+
+  ```json
+  {"default_room": "Kitchen"}
+  ```
+
+  beside `agent`, if the file has one.
+
+The agent may pick a room for the next play (`spot_target`), under the
+same limits as a play; only you can change the default.
+
 ## As a Conduit plugin
 
 spot is also a plugin of a [Conduit](https://github.com/jefflaplante/conduit)
@@ -1015,7 +1055,7 @@ spot's views.
   "path": "~/.local/bin/spot",
   "env": {"SPOTIFY_ID": "${SPOTIFY_ID}", "SPOTIFY_SECRET": "${SPOTIFY_SECRET}"},
   "timeout_seconds": 60,
-  "tiles": ["now_compact", "now", "rooms", "next", "foryou", "recent", "limits"],
+  "tiles": ["now_compact", "now", "music", "find", "rooms", "next", "foryou", "recent", "limits"],
   "page": "Music",
   "home_tiles": ["now_compact"],
   "tick": {"tool": "tick", "every_seconds": 120}
@@ -1041,9 +1081,10 @@ setting can go.
 Back them up yourself, or sign in again after a restore (history and
 drafts are in `spot.db`).
 
-- **Tools.** Reads: `now`, `rooms`, `search`, `history`, `stats`, `top`,
-  `recent`, `playlists`, `mix`, `daily`, `fresh`, `deeper`, `rabbithole`.
-  Writes: `play`, `transport`, `volume`, `rooms_set`, `rooms_move`,
+- **Tools.** Reads: `now`, `rooms`, `find`, `search`, `history`, `stats`,
+  `top`, `recent`, `playlists`, `mix`, `daily`, `fresh`, `deeper`,
+  `rabbithole`.
+  Writes: `play`, `target`, `transport`, `volume`, `rooms_set`, `rooms_move`,
   `queue`, `feedback`, `mark`, `like`, `draft`, `playlist`, and `tick` for
   the gateway's timer.
 - **Limits.** Every write tool reads who is calling from the call's
@@ -1052,10 +1093,13 @@ drafts are in `spot.db`).
   So the agent cannot start music outside a conversation with the owner,
   cannot raise the volume past the cap or in quiet hours, and cannot
   delete a playlist without the owner's yes, whatever its prompt says.
-- **Views.** `now`, `now_compact`, `rooms`, `next`, `foryou`, `recent`
-  and `limits` are tiles; `rooms_sheet` (group rooms, move the music) and
-  `draft` open from rows. They use the gateway's media controls: sliders
-  for volume, a playhead the client moves itself, round transport
+- **Views.** `now`, `now_compact`, `music`, `find`, `rooms`, `next`,
+  `foryou`, `recent` and `limits` are tiles; `rooms_sheet` (group rooms,
+  move the music), `draft`, `target_sheet` (where music plays),
+  `library` (every playlist and saved album) and `artist` open from rows
+  and buttons. A gateway whose plugin entry lists `tiles` shows only the
+  ones named there, so add `music` and `find` to it. They use the
+  gateway's media controls: sliders for volume, a playhead the client moves itself, round transport
   buttons, covers by URL. On a gateway that lists `surface.rich.v1` in
   the view request they also use a line in each tile's header ("2
   rooms", "Kitchen group"), room chips, a speaker beside each room,
@@ -1063,6 +1107,25 @@ drafts are in `spot.db`).
   and a card for every draft; on an older gateway the same things are
   labels and list rows. Each tile names its column for a wide page: now
   playing over recently played, the rooms, what is next over For you.
+- **Your music.** Six playlists and albums as covers; a tap plays one
+  where music plays and replaces the queue. The six are the albums and
+  playlists spot itself started most often in the last 30 days (the
+  newest first among equals). When those are fewer than six they are
+  topped up with the albums and playlists the Spotify account played
+  lately on any device, then with your playlists and saved albums in
+  turn. A cover that stays on the shelf keeps its place; a new one takes
+  the place of the one that left. The timer reads the library every half
+  hour and keeps the answer, so drawing the tile asks Spotify for
+  nothing. **More…** lists every playlist and saved album; hold a row
+  (or swipe it) for Play next, Add to queue and Play on…. The covers
+  need a gateway and a client with the picture button of
+  `surface.rich.v1`; older ones show the six as a list.
+- **Find music.** A field that searches Spotify without the agent: the
+  answer is artists, albums, playlists and tracks with their pictures,
+  and a tap plays one. An artist opens a sheet with Top tracks, Deeper
+  cuts, Rabbit hole and a mix around them. The last searches stay as
+  buttons, and with nothing searched the tile lists what the account
+  played lately.
 - **The timer.** `tick` reads the rooms and reports only the tiles that
   changed. It asks to be called again a second after the track ends, at
   most 15 seconds later while something plays, and every two minutes when

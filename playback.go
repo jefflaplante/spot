@@ -26,8 +26,13 @@ type PlayResult struct {
 	Tracks int        `json:"tracks"`
 	First  *TrackView `json:"first,omitempty"`
 	// Via is container when the speaker loaded the list itself, tracks
-	// when they were queued one by one.
+	// when they were queued one by one, connect on a Spotify device.
 	Via string `json:"via"`
+	// URI and Image are the playlist's or album's address and cover, kept
+	// in the history so the Your music tile can count what is played.
+	URI   string `json:"uri,omitempty"`
+	Image string `json:"image,omitempty"`
+	By    string `json:"by,omitempty"`
 }
 
 // Summary is one line for a person.
@@ -63,6 +68,12 @@ func targetFor(ctx context.Context, room string) (*playTarget, error) {
 // PlayTracks replaces the queue of a room's group with tracks and plays
 // from the first. source says where they came from, for the history.
 func PlayTracks(ctx context.Context, room string, tracks []*trackInfo, kind, name, source string) (*PlayResult, error) {
+	return playTracksAs(ctx, room, tracks, &PlayResult{Kind: kind, Name: name}, source)
+}
+
+// playTracksAs is PlayTracks for a result that already says what the
+// tracks are (a playlist's address and cover).
+func playTracksAs(ctx context.Context, room string, tracks []*trackInfo, res *PlayResult, source string) (*PlayResult, error) {
 	if len(tracks) == 0 {
 		return nil, errors.New("no tracks to play")
 	}
@@ -76,7 +87,8 @@ func PlayTracks(ctx context.Context, room string, tracks []*trackInfo, kind, nam
 	if err := playQueueOnSonos(ctx, t.zone, tracks, t.cfg); err != nil {
 		return nil, err
 	}
-	return started(ctx, t, tracks[0], &PlayResult{Kind: kind, Name: name, Tracks: len(tracks), Via: "tracks"}, source), nil
+	res.Tracks, res.Via = len(tracks), "tracks"
+	return started(ctx, t, tracks[0], res, source), nil
 }
 
 func started(ctx context.Context, t *playTarget, first *trackInfo, res *PlayResult, source string) *PlayResult {
@@ -85,9 +97,14 @@ func started(ctx context.Context, t *playTarget, first *trackInfo, res *PlayResu
 		_ = CacheTrack(ctx, first, -1)
 		res.First = viewOf(first)
 	}
-	e := EventRow{Kind: "play_started", Zone: nullable(t.zone.Name), Source: nullable(source),
-		Payload: marshalPayload(map[string]any{"transport": "sonos", "kind": res.Kind, "name": res.Name,
-			"queue_size": res.Tracks, "via": res.Via})}
+	payload := map[string]any{"transport": "sonos", "kind": res.Kind, "name": res.Name,
+		"queue_size": res.Tracks, "via": res.Via}
+	for k, v := range map[string]string{"uri": res.URI, "image": res.Image, "by": res.By} {
+		if v != "" {
+			payload[k] = v
+		}
+	}
+	e := EventRow{Kind: "play_started", Zone: nullable(t.zone.Name), Source: nullable(source), Payload: marshalPayload(payload)}
 	if first != nil {
 		e.TrackID, e.ArtistID = nullable(first.TrackID), nullable(first.ArtistID)
 	}
@@ -149,7 +166,16 @@ func resolvePlaylist(ctx context.Context, ref string) (*sp.SimplePlaylist, error
 		}
 	}
 	if strings.HasPrefix(ref, "spotify:playlist:") {
-		return nil, fmt.Errorf("playlist %s is not one of yours", ref)
+		// Someone else's playlist, found by a search.
+		c, err := getClient(ctx)
+		if err != nil {
+			return nil, err
+		}
+		full, err := c.GetPlaylist(ctx, sp.ID(id))
+		if err != nil {
+			return nil, fmt.Errorf("read playlist %s: %w", ref, err)
+		}
+		return &full.SimplePlaylist, nil
 	}
 	return findPlaylist(ctx, ref)
 }
@@ -188,8 +214,9 @@ func PlayPlaylist(ctx context.Context, room, ref string) (*PlayResult, error) {
 	if err != nil {
 		return nil, err
 	}
+	uri, image := "spotify:playlist:"+string(pl.ID), pickCover(pl.Images)
 	if n, err := playContainer(ctx, t, "playlist", string(pl.ID), pl.Name); err == nil {
-		return started(ctx, t, nil, &PlayResult{Kind: "playlist", Name: pl.Name, Tracks: n, Via: "container"}, "playlist"), nil
+		return started(ctx, t, nil, &PlayResult{Kind: "playlist", Name: pl.Name, Tracks: n, Via: "container", URI: uri, Image: image}, "playlist"), nil
 	}
 	tracks, err := playlistTracks(ctx, pl.ID)
 	if err != nil {
@@ -198,12 +225,58 @@ func PlayPlaylist(ctx context.Context, room, ref string) (*PlayResult, error) {
 	if len(tracks) == 0 {
 		return nil, fmt.Errorf("playlist %q has no tracks", pl.Name)
 	}
-	return PlayTracks(ctx, room, tracks, "playlist", pl.Name, "playlist")
+	return playTracksAs(ctx, room, tracks, &PlayResult{Kind: "playlist", Name: pl.Name, URI: uri, Image: image}, "playlist")
 }
 
 // PlayAlbum plays an album in a room. ref is a spotify:album: URI or
 // words to search for.
 func PlayAlbum(ctx context.Context, room, ref string) (*PlayResult, error) {
+	full, err := resolveAlbum(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	id := full.ID
+	res := albumResult(full)
+	t, err := targetFor(ctx, room)
+	if err != nil {
+		return nil, err
+	}
+	if n, err := playContainer(ctx, t, "album", string(id), full.Name); err == nil {
+		res.Tracks, res.Via = n, "container"
+		return started(ctx, t, nil, res, "album"), nil
+	}
+	return playTracksAs(ctx, room, albumTracks(full), res, "album")
+}
+
+// albumResult names an album for a play: "Slow Harbor by Paper Lanterns".
+func albumResult(full *sp.FullAlbum) *PlayResult {
+	res := &PlayResult{Kind: "album", Name: full.Name, URI: "spotify:album:" + string(full.ID), Image: pickCover(full.Images)}
+	if len(full.Artists) > 0 {
+		res.By = full.Artists[0].Name
+		res.Name += " by " + res.By
+	}
+	return res
+}
+
+// albumTracks are an album's tracks with its cover.
+func albumTracks(full *sp.FullAlbum) []*trackInfo {
+	cover := pickCover(full.Images)
+	var tracks []*trackInfo
+	for _, tr := range full.Tracks.Tracks {
+		info := &trackInfo{TrackID: string(tr.ID), Title: tr.Name, Album: full.Name, ImageURL: cover, DurationMS: int64(tr.Duration)}
+		if len(tr.Artists) > 0 {
+			info.ArtistID, info.Artist = string(tr.Artists[0].ID), tr.Artists[0].Name
+		}
+		if info.TrackID != "" {
+			tracks = append(tracks, info)
+		}
+	}
+	return tracks
+}
+
+// resolveAlbum finds an album by its spotify:album: address, else by a
+// search for its name.
+func resolveAlbum(ctx context.Context, ref string) (*sp.FullAlbum, error) {
 	c, err := getClient(ctx)
 	if err != nil {
 		return nil, err
@@ -225,29 +298,7 @@ func PlayAlbum(ctx context.Context, room, ref string) (*PlayResult, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read album: %w", err)
 	}
-	name := full.Name
-	if len(full.Artists) > 0 {
-		name += " by " + full.Artists[0].Name
-	}
-	t, err := targetFor(ctx, room)
-	if err != nil {
-		return nil, err
-	}
-	if n, err := playContainer(ctx, t, "album", string(id), full.Name); err == nil {
-		return started(ctx, t, nil, &PlayResult{Kind: "album", Name: name, Tracks: n, Via: "container"}, "album"), nil
-	}
-	cover := pickCover(full.Images)
-	var tracks []*trackInfo
-	for _, tr := range full.Tracks.Tracks {
-		info := &trackInfo{TrackID: string(tr.ID), Title: tr.Name, Album: full.Name, ImageURL: cover, DurationMS: int64(tr.Duration)}
-		if len(tr.Artists) > 0 {
-			info.ArtistID, info.Artist = string(tr.Artists[0].ID), tr.Artists[0].Name
-		}
-		if info.TrackID != "" {
-			tracks = append(tracks, info)
-		}
-	}
-	return PlayTracks(ctx, room, tracks, "album", name, "album")
+	return full, nil
 }
 
 // QueueRemove takes the track at a 1-based place out of the queue of a
@@ -354,4 +405,144 @@ func loadQueueOf(ctx context.Context, g *Group) (*QueueView, error) {
 		}
 	}
 	return q, nil
+}
+
+// PlayOnDevice plays tracks on a Spotify Connect device (a phone, a
+// computer) from the first. res says what they are.
+func PlayOnDevice(ctx context.Context, device string, tracks []*trackInfo, res *PlayResult, source string) (*PlayResult, error) {
+	if len(tracks) == 0 {
+		return nil, errors.New("no tracks to play")
+	}
+	if len(tracks) > playMax {
+		tracks = tracks[:playMax]
+	}
+	d, c, err := connectTarget(ctx, device)
+	if err != nil {
+		return nil, err
+	}
+	id := sp.ID(d.ID)
+	if !d.Active {
+		if err := c.TransferPlayback(ctx, id, false); err != nil {
+			return nil, fmt.Errorf("wake %s: %w", d.Name, err)
+		}
+	}
+	uris := make([]sp.URI, len(tracks))
+	for i, t := range tracks {
+		uris[i] = sp.URI("spotify:track:" + t.TrackID)
+	}
+	if err := c.PlayOpt(ctx, &sp.PlayOptions{DeviceID: &id, URIs: uris}); err != nil {
+		return nil, fmt.Errorf("play on %s: %w", d.Name, err)
+	}
+	res.Rooms, res.Tracks, res.Via = []string{d.Name}, len(tracks), "connect"
+	_ = CacheTrack(ctx, tracks[0], -1)
+	res.First = viewOf(tracks[0])
+	payload := map[string]any{"transport": "connect", "kind": res.Kind, "name": res.Name, "queue_size": res.Tracks, "via": res.Via}
+	for k, v := range map[string]string{"uri": res.URI, "image": res.Image, "by": res.By} {
+		if v != "" {
+			payload[k] = v
+		}
+	}
+	logEvent(ctx, EventRow{Kind: "play_started", TrackID: nullable(tracks[0].TrackID), ArtistID: nullable(tracks[0].ArtistID),
+		Zone: nullable(d.Name), Source: nullable(source), Payload: marshalPayload(payload)})
+	return res, nil
+}
+
+// QueueContainer adds a whole playlist or album to the queue of a room's
+// group: at its end, or with next right after the track playing. It
+// returns how many tracks were added and the rooms.
+func QueueContainer(ctx context.Context, room, kind, id, title string, tracks func() ([]*trackInfo, error), next bool) (int, []string, error) {
+	t, err := targetFor(ctx, room)
+	if err != nil {
+		return 0, nil, err
+	}
+	host := t.zone.CoordinatorIP
+	rooms := t.group.RoomNames()
+	asNext := "0"
+	if next {
+		asNext = "1"
+	}
+	prefix, key, class := "1006206c", "1006206c", "object.container.playlistContainer"
+	if kind == "album" {
+		prefix, key, class = "1004206c", "00040000", "object.container.album.musicAlbum"
+	}
+	encoded := "spotify%3a" + kind + "%3a" + id
+	meta := fmt.Sprintf(
+		`<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" xmlns:r="urn:schemas-rinconnetworks-com:metadata-1-0/" xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/"><item id="%s%s" parentID="-1" restricted="true"><dc:title>%s</dc:title><upnp:class>%s</upnp:class><desc id="cdudn" nameSpace="urn:schemas-rinconnetworks-com:metadata-1-0/">SA_RINCON%d_X_#Svc%d-0-Token</desc></item></DIDL-Lite>`,
+		key, encoded, escapeXML(title), class, t.cfg.typ, t.cfg.typ)
+	added := 0
+	if raw, err := upnp(ctx, host, svcAVTransport, "AddURIToQueue",
+		"EnqueuedURI", "x-rincon-cpcontainer:"+prefix+encoded, "EnqueuedURIMetaData", meta,
+		"DesiredFirstTrackNumberEnqueued", "0", "EnqueueAsNext", asNext); err == nil {
+		added, _ = strconv.Atoi(strings.TrimSpace(soapField(raw, "NumTracksAdded")))
+	}
+	if added == 0 {
+		// The speaker would not take it as one item: add its tracks.
+		list, err := tracks()
+		if err != nil {
+			return 0, nil, err
+		}
+		if len(list) > playMax {
+			list = list[:playMax]
+		}
+		if next {
+			// Each goes right after the one playing, so the last first.
+			for i, j := 0, len(list)-1; i < j; i, j = i+1, j-1 {
+				list[i], list[j] = list[j], list[i]
+			}
+		}
+		for _, info := range list {
+			if err := queueTrack(ctx, host, info, t.cfg, next); err != nil {
+				if added == 0 {
+					return 0, nil, err
+				}
+				break
+			}
+			added++
+		}
+	}
+	logEvent(ctx, EventRow{Kind: "enqueue", Zone: nullable(t.zone.Name), Source: nullable("enqueue"),
+		Payload: marshalPayload(map[string]any{"kind": kind, "name": title, "added": added, "next": next})})
+	return added, rooms, nil
+}
+
+// QueueTracks adds tracks to the queue of a room's group, at its end or
+// with next right after the track playing, in the order given.
+func QueueTracks(ctx context.Context, room string, list []*trackInfo, next bool) (int, []string, error) {
+	t, err := targetFor(ctx, room)
+	if err != nil {
+		return 0, nil, err
+	}
+	list = append([]*trackInfo(nil), list...)
+	if next {
+		for i, j := 0, len(list)-1; i < j; i, j = i+1, j-1 {
+			list[i], list[j] = list[j], list[i]
+		}
+	}
+	added := 0
+	for _, info := range list {
+		if err := queueTrack(ctx, t.zone.CoordinatorIP, info, t.cfg, next); err != nil {
+			if added == 0 {
+				return 0, nil, err
+			}
+			break
+		}
+		_ = CacheTrack(ctx, info, -1)
+		added++
+	}
+	logEvent(ctx, EventRow{Kind: "enqueue", TrackID: nullable(list[0].TrackID), Zone: nullable(t.zone.Name), Source: nullable("enqueue"),
+		Payload: marshalPayload(map[string]any{"added": added, "next": next})})
+	return added, t.group.RoomNames(), nil
+}
+
+// queueTrack adds one track to a speaker's queue, at its end or right
+// after the track playing.
+func queueTrack(ctx context.Context, host string, info *trackInfo, cfg *spotifyOnSonos, next bool) error {
+	asNext := "0"
+	if next {
+		asNext = "1"
+	}
+	_, err := upnp(ctx, host, svcAVTransport, "AddURIToQueue",
+		"EnqueuedURI", spotifySonosURI(info.TrackID, cfg), "EnqueuedURIMetaData", spotifySonosMetadata(info, cfg),
+		"DesiredFirstTrackNumberEnqueued", "0", "EnqueueAsNext", asNext)
+	return err
 }
