@@ -1048,7 +1048,12 @@ hours, in a room it is allowed. Only you can change the default.
 spot is also a plugin of a [Conduit](https://github.com/jefflaplante/conduit)
 gateway (plugin protocol 1): `spot conduit manifest|call|view`. The agent
 gets spot's commands as tools, and the gateway draws a Music page from
-spot's views.
+spot's views. The protocol is the shared
+[plugin SDK](https://github.com/jefflaplante/aegis-plugin-sdk)'s: it
+reads the request, checks the arguments against each tool's schema (an
+argument a tool does not take is refused by name), refuses a tool to an
+origin it is not for, and makes each scene fit the gateway that asked.
+spot keeps its own tools, tiles, limits and the timer's pace.
 
 ```json
 {
@@ -1087,7 +1092,13 @@ drafts are in `spot.db`).
   `rabbithole`.
   Writes: `play`, `target`, `transport`, `volume`, `rooms_set`, `rooms_move`,
   `queue`, `feedback`, `mark`, `like`, `draft`, `playlist`, and `tick` for
-  the gateway's timer.
+  the gateway's timer (the agent and a tap are refused it). `paths` is
+  the SDK's: where spot keeps its files, the same report as `spot paths`.
+- **Failures.** Almost every failure is an answer with `ok: false` and a
+  sentence for the agent: a speaker or Spotify out of reach, not signed
+  in, a limit, a wrong argument. Only a fault in spot's own files (the
+  database or the config file cannot be read or written) is a protocol
+  failure, a non-zero exit the gateway logs.
 - **Limits.** Every write tool reads who is calling from the call's
   context. The agent and the timer are held to the limits above; a tap on
   a tile and `conduit plugins call` are a person's own hand and are not.
@@ -1106,7 +1117,7 @@ drafts are in `spot.db`).
   rooms", "Kitchen group"), room chips, a speaker beside each room,
   cover thumbnails on queue rows, "Move music…" and "Group…" as buttons,
   and a card for every draft; on an older gateway the same things are
-  labels and list rows. Each tile names its column for a wide page: now
+  labels and list rows, and the header line is left out. Each tile names its column for a wide page: now
   playing over Find music and recently played; Your music over the rooms; what is next over For you.
 - **Your music.** Six playlists and albums as covers; a tap plays one
   where music plays and replaces the queue. The six are the albums and
@@ -1193,6 +1204,15 @@ next follow the first room playing a track, so start with `-playing ''`
 (or pause Kitchen) to see Spotify's queue for Office. `spot auth --paste`
 and `spot auth --listen` work against the fake too: its authorize page
 always agrees.
+
+The plugin tests use the SDK's `plugintest` on top of these fakes: its
+checks of every tool and view with nothing playing, something playing
+and signed out; a run of the built binary as the gateway runs it (the
+agent, a tap, a refusal, the timer, `paths`, and views for a current and
+an older gateway); and golden files of the main tiles, drawn from an
+invented household at a fixed time, in `testdata/`. After a change to a
+tile, `UPDATE_GOLDEN=1 go test -run TestGoldenTiles` writes them again;
+read the diff before committing it.
 
 ## License
 
