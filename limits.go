@@ -2,6 +2,7 @@ package spot
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -363,6 +364,71 @@ func SaveState(ctx context.Context, key string, v any) error {
 		ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
 		key, string(raw), time.Now().Unix())
 	return local(err)
+}
+
+// UpdateState changes the value under a key in one step: it reads the
+// value into v (found is false when there is none, and v is then as the
+// caller left it), runs change, and saves v, all inside one write
+// transaction. Plugin calls are separate processes that overlap (a tap
+// beside the timer), so a change that starts from what is stored goes
+// through here: a load and a save apart would drop whatever another
+// process saved in between.
+//
+// change must be quick: every other writer waits for it. Do the slow work
+// (asking the speakers, a search) first, then fold its result into what is
+// stored now. An error from change saves nothing.
+func UpdateState(ctx context.Context, key string, v any, change func(found bool) error) error {
+	db, err := getDB(ctx)
+	if err != nil {
+		return err
+	}
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return local(err)
+	}
+	defer conn.Close()
+	// IMMEDIATE takes the write lock now, so no other process can write
+	// between the read and the save; it waits for one that holds it.
+	if _, err := conn.ExecContext(ctx, `BEGIN IMMEDIATE`); err != nil {
+		return local(err)
+	}
+	done := false
+	defer func() {
+		if !done {
+			_, _ = conn.ExecContext(context.WithoutCancel(ctx), `ROLLBACK`)
+		}
+	}()
+	var raw string
+	found := true
+	switch err := conn.QueryRowContext(ctx, `SELECT value FROM state WHERE key = ?`, key).Scan(&raw); {
+	case errors.Is(err, sql.ErrNoRows):
+		found = false
+	case err != nil:
+		return local(err)
+	default:
+		// A value that cannot be read is treated as none, as LoadState's
+		// callers treat it.
+		if json.Unmarshal([]byte(raw), v) != nil {
+			found = false
+		}
+	}
+	if err := change(found); err != nil {
+		return err
+	}
+	out, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	if _, err := conn.ExecContext(ctx, `INSERT INTO state (key, value, updated_at) VALUES (?, ?, ?)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+		key, string(out), time.Now().Unix()); err != nil {
+		return local(err)
+	}
+	if _, err := conn.ExecContext(ctx, `COMMIT`); err != nil {
+		return local(err)
+	}
+	done = true
+	return nil
 }
 
 // LoadState reads a value saved under a key. found is false when there

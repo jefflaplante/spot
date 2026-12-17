@@ -206,10 +206,38 @@ func refreshState(ctx context.Context) (*PluginState, error) {
 		logQueueAdvance(ctx, gr.Coordinator, gr.Track.ID, artist)
 	}
 
-	if err := SaveState(ctx, stateKey, st); err != nil {
+	kept, err := saveRefreshed(ctx, st)
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "spot: saving state:", err)
+		return st, nil
 	}
-	return st, nil
+	return kept, nil
+}
+
+// saveRefreshed saves a reading of the rooms unless a later one is already
+// stored, and returns the state that is stored. Reading the rooms takes a
+// moment, and a tap and the timer may both be at it: the one that read
+// first can finish last, and must not put its older reading over the
+// newer one.
+func saveRefreshed(ctx context.Context, st *PluginState) (*PluginState, error) {
+	var cur PluginState
+	kept := st
+	err := UpdateState(ctx, stateKey, &cur, func(found bool) error {
+		if found && cur.Household != nil && st.Household != nil && cur.Household.ReadAt.After(st.Household.ReadAt) {
+			kept = &cur
+			return nil
+		}
+		// The playlists are read every ten minutes: keep the later list.
+		if found && cur.PlaylistsAt.After(st.PlaylistsAt) {
+			st.Playlists, st.PlaylistsAt = cur.Playlists, cur.PlaylistsAt
+		}
+		cur = *st
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return kept, nil
 }
 
 // connectQueueMax is how many tracks of Spotify's queue are kept.
@@ -333,16 +361,16 @@ func rebuildDue(ctx context.Context, now time.Time) bool {
 // rebuildLists builds Daily and Fresh and saves them for the For you
 // tile. A failure is remembered for the tile to show until a build works.
 func rebuildLists(ctx context.Context, now time.Time) error {
-	mark := loadBuiltMark(ctx)
-	mark.TriedAt = now
-	_ = SaveState(ctx, builtKey, mark)
+	var mark builtMark
+	note := func(change func()) error {
+		return UpdateState(ctx, builtKey, &mark, func(bool) error { change(); return nil })
+	}
+	_ = note(func() { mark.TriedAt = now })
 	if err := buildLists(ctx, now); err != nil {
-		mark.Error = shortReason(err)
-		_ = SaveState(ctx, builtKey, mark)
+		_ = note(func() { mark.Error = shortReason(err) })
 		return err
 	}
-	mark.Day, mark.Error = now.Format("2006-01-02"), ""
-	return SaveState(ctx, builtKey, mark)
+	return note(func() { mark.Day, mark.Error = now.Format("2006-01-02"), "" })
 }
 
 func buildLists(ctx context.Context, now time.Time) error {

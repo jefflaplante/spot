@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jefflaplante/aegis-plugin-sdk/lock"
 	sp "github.com/zmb3/spotify/v2"
 )
 
@@ -204,6 +205,19 @@ func (c *pluginCall) playWhere(ctx context.Context, room, device string) (aim, e
 // over.
 func SetDefaultRoom(name string) error {
 	path := configPath()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return local(err)
+	}
+	// One writer at a time: the file is read, changed and put back, and a
+	// second writer in between would have its change dropped.
+	unlock, err := lock.Acquire(path+".lock", 0)
+	if errors.Is(err, lock.ErrBusy) {
+		return errors.New("spot is busy: another spot is still writing the config file. Try again in a moment")
+	}
+	if err != nil {
+		return local(err)
+	}
+	defer unlock()
 	doc := map[string]json.RawMessage{}
 	raw, err := os.ReadFile(path)
 	switch {
@@ -375,16 +389,25 @@ func shelfDue(s *shelfState, now time.Time) bool {
 // rebuildShelf builds the shelf and saves it. A failure keeps the shelf
 // there was and is remembered for the tile.
 func rebuildShelf(ctx context.Context, now time.Time) error {
-	old := loadShelf(ctx)
-	old.TriedAt = now
-	_ = SaveState(ctx, shelfKey, old)
-	next, err := buildShelf(ctx, old, now)
+	// Each step changes the shelf that is stored then, not the one read
+	// when the build began: building asks Spotify, and another process may
+	// have saved a shelf meanwhile.
+	var cur shelfState
+	_ = UpdateState(ctx, shelfKey, &cur, func(bool) error { cur.TriedAt = now; return nil })
+	old := cur
+	next, err := buildShelf(ctx, &old, now)
 	if err != nil {
-		old.Error = shortReason(err)
-		_ = SaveState(ctx, shelfKey, old)
+		_ = UpdateState(ctx, shelfKey, &cur, func(bool) error { cur.Error = shortReason(err); return nil })
 		return err
 	}
-	return SaveState(ctx, shelfKey, next)
+	return UpdateState(ctx, shelfKey, &cur, func(found bool) error {
+		if found && cur.BuiltAt.After(next.BuiltAt) {
+			// A later build is already there.
+			return nil
+		}
+		cur = *next
+		return nil
+	})
 }
 
 func playlistPick(p *sp.SimplePlaylist) Pick {
@@ -668,6 +691,27 @@ func (f *findState) artist(id string) *Pick {
 	return nil
 }
 
+// saveFind stores a search (or, with no query, a cleared one) and puts its
+// query at the head of the last few searches as they are stored now. The
+// search itself asks Spotify, and another search may have been saved
+// since this one began: its query must stay in the list.
+func saveFind(ctx context.Context, next *findState) error {
+	var cur findState
+	return UpdateState(ctx, findKey, &cur, func(bool) error {
+		next.Searches = nil
+		if next.Query != "" {
+			next.Searches = append(next.Searches, next.Query)
+		}
+		for _, s := range cur.Searches {
+			if !strings.EqualFold(s, next.Query) && len(next.Searches) < findSearches {
+				next.Searches = append(next.Searches, s)
+			}
+		}
+		cur = *next
+		return nil
+	})
+}
+
 // toolFind searches Spotify and keeps the answer for the Find music tile.
 func toolFind(ctx context.Context, c *pluginCall) (string, any, error) {
 	var a struct {
@@ -677,11 +721,9 @@ func toolFind(ctx context.Context, c *pluginCall) (string, any, error) {
 	if err := c.decode(&a); err != nil {
 		return "", nil, err
 	}
-	st := loadFind(ctx)
 	q := strings.Join(strings.Fields(a.Q), " ")
 	if a.Clear || q == "" {
-		next := &findState{Searches: st.Searches, At: c.caller.now()}
-		if err := SaveState(ctx, findKey, next); err != nil {
+		if err := saveFind(ctx, &findState{At: c.caller.now()}); err != nil {
 			return "", nil, err
 		}
 		return "The search is cleared.", nil, nil
@@ -740,13 +782,7 @@ func toolFind(ctx context.Context, c *pluginCall) (string, any, error) {
 			next.Tracks = append(next.Tracks, *viewOf(info))
 		}
 	}
-	next.Searches = append(next.Searches, q)
-	for _, s := range st.Searches {
-		if !strings.EqualFold(s, q) && len(next.Searches) < findSearches {
-			next.Searches = append(next.Searches, s)
-		}
-	}
-	if err := SaveState(ctx, findKey, next); err != nil {
+	if err := saveFind(ctx, next); err != nil {
 		return "", nil, err
 	}
 
