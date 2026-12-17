@@ -4,7 +4,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/jefflaplante/spot/internal/pathsreport"
+	"github.com/jefflaplante/aegis-plugin-sdk/pathsreport"
 )
 
 // PathsReport says which files a run uses and what chose them: the token,
