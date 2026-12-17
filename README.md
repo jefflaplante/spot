@@ -1007,8 +1007,8 @@ limits and what the agent did, was capped at, or was refused.
 A play that names no room goes to the first of these that gives an
 answer:
 
-1. the room or device you picked on the Music page and have not played
-   on yet;
+1. the room or device you picked on the Music page in the last six
+   hours and have not played on yet;
 2. the group that is playing a track, else a phone or computer that is,
    else a paused group that still holds a track (a room on the
    television or a radio station does not count);
@@ -1039,8 +1039,9 @@ To set the default room, either
 
   beside `agent`, if the file has one.
 
-The agent may pick a room for the next play (`spot_target`), under the
-same limits as a play; only you can change the default.
+The agent may pick a room for the next play (`spot_target`) where and
+when it may start music: in a conversation with you, outside quiet
+hours, in a room it is allowed. Only you can change the default.
 
 ## As a Conduit plugin
 
@@ -1106,7 +1107,7 @@ drafts are in `spot.db`).
   cover thumbnails on queue rows, "Move music…" and "Group…" as buttons,
   and a card for every draft; on an older gateway the same things are
   labels and list rows. Each tile names its column for a wide page: now
-  playing over recently played, the rooms, what is next over For you.
+  playing over Find music and recently played; Your music over the rooms; what is next over For you.
 - **Your music.** Six playlists and albums as covers; a tap plays one
   where music plays and replaces the queue. The six are the albums and
   playlists spot itself started most often in the last 30 days (the

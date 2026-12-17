@@ -30,7 +30,17 @@ func TestAColdPagePlaysFromACover(t *testing.T) {
 	eq(t, "covers", len(shelf.Six), shelfSize)
 	first := shelf.Six[0]
 
-	// With four rooms and nothing to go by, a play says what is missing.
+	// With four rooms and nothing to go by, a cover asks where: its sheet
+	// lists the rooms, and each plays the cover there.
+	cold := viewRich(t, "music", nil)
+	if strings.Contains(cold, `"tool":"play"`) || strings.Count(cold, `"view":"target_sheet"`) != 7 {
+		t.Fatalf("a cover of the cold tile does not ask where: %s", cold)
+	}
+	ask := viewRich(t, "target_sheet", map[string]any{"play": first.URI, "name": first.Name})
+	if !strings.Contains(ask, `"args":{"replace":true,"room":"Porch","uri":"`+first.URI+`"},"tool":"play"`) || !strings.Contains(ask, "Pick the room to play "+first.Name) {
+		t.Fatalf("the sheet a cover opens: %s", ask)
+	}
+	// A play without a room says what is missing.
 	mustRefuse(t, call(t, "play", "tap", false, map[string]any{"uri": first.URI, "replace": true}), "name a room")
 
 	res := mustOK(t, call(t, "target", "tap", false, map[string]any{"room": "den"}))
@@ -123,6 +133,9 @@ func TestMakingARoomTheDefault(t *testing.T) {
 	}
 	mustRefuse(t, call(t, "target", "agent", true, map[string]any{"room": "Porch", "default": true}), "owner")
 	res := mustOK(t, call(t, "target", "tap", false, map[string]any{"room": "porch", "default": true}))
+	if !hasString(res.Changed, "target_sheet") {
+		t.Fatalf("the sheet is not redrawn: %v", res.Changed)
+	}
 	if !strings.Contains(res.Content, "Porch is now the default room") {
 		t.Fatalf("answer: %s", res.Content)
 	}
@@ -142,7 +155,8 @@ func TestMakingARoomTheDefault(t *testing.T) {
 	if !strings.Contains(sheet, "Default room: Porch") || strings.Contains(sheet, "Make Porch the default") {
 		t.Fatalf("sheet: %s", sheet)
 	}
-	// The agent may say where, and pick.
+	// The agent may say where, and pick when it may start music.
+	mustRefuse(t, call(t, "target", "agent", false, map[string]any{"room": "Den"}), "conversation")
 	mustOK(t, call(t, "target", "agent", true, map[string]any{"room": "Den"}))
 	if got := mustOK(t, call(t, "target", "agent", false, map[string]any{})); !strings.Contains(got.Content, "Den") {
 		t.Fatalf("where: %s", got.Content)
@@ -294,6 +308,14 @@ func TestFindMusic(t *testing.T) {
 	if !hasString(res.Changed, "find") || !strings.Contains(res.Content, "spotify:artist:"+artist.ArtistID) {
 		t.Fatalf("find: changed %v, %s", res.Changed, res.Content)
 	}
+	// With nowhere to play, a result asks where; with a room, a tap plays.
+	if doc := viewRich(t, "find", nil); strings.Contains(doc, `"tap":"play"`) || !strings.Contains(doc, `"play":"spotify:album:`) {
+		t.Fatalf("results with no room known: %s", doc)
+	}
+	if sheet := viewRich(t, "artist", map[string]any{"id": artist.ArtistID, "name": name}); strings.Contains(sheet, `"tool":"play"`) {
+		t.Fatalf("the artist's sheet plays with no room known: %s", sheet)
+	}
+	mustOK(t, call(t, "target", "tap", false, map[string]any{"room": "Kitchen"}))
 	doc := viewRich(t, "find", nil)
 	for _, want := range []string{"Artists", "Albums", "Playlists", "Tracks", `"view":"artist"`, `"tap":"play"`, name + " essentials", `"image":{"alt":"`} {
 		if !strings.Contains(doc, want) {
@@ -309,7 +331,6 @@ func TestFindMusic(t *testing.T) {
 	}
 
 	// A tap on a result plays it where music starts.
-	mustOK(t, call(t, "target", "tap", false, map[string]any{"room": "Kitchen"}))
 	mustOK(t, call(t, "play", "tap", false, map[string]any{"uri": st.Albums[0].URI, "replace": true}))
 	_, albumID := uriKind(st.Albums[0].URI)
 	eq(t, "album queued", w.sonos.Queue("Kitchen"), w.spotify.Album(albumID).TrackIDs)
@@ -404,7 +425,7 @@ func TestPlayingOnADevice(t *testing.T) {
 	setNow(t, at(15, 0))
 	tick(t)
 	sheet := viewRich(t, "target_sheet", nil)
-	if !strings.Contains(sheet, "Play on Desk Laptop") || !strings.Contains(sheet, "Play in Kitchen") {
+	if !strings.Contains(sheet, `"args":{"device":"Desk Laptop"},"tool":"target"`) || !strings.Contains(sheet, `"args":{"room":"Kitchen"},"tool":"target"`) {
 		t.Fatalf("target sheet: %s", sheet)
 	}
 	mustOK(t, call(t, "target", "tap", false, map[string]any{"device": "desk laptop"}))

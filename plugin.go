@@ -289,6 +289,10 @@ func PluginCall(ctx context.Context, tool string, stdin []byte) PluginResult {
 		// A search reads Spotify and no speaker, and shows on one tile.
 		res.Changed = []string{"find"}
 	}
+	if tool == "target" && err == nil && !hasString(res.Changed, "target_sheet") {
+		// A new default shows on the sheet and on no tile.
+		res.Changed = append(res.Changed, "target_sheet")
+	}
 	return res
 }
 

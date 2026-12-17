@@ -46,7 +46,7 @@ var pluginViews = []pluginViewDef{
 	{name: "now", title: "Now playing", desc: "The track playing, with transport, like and volume.", span: 1, column: 1, draw: viewNow},
 	{name: "now_compact", title: "Now playing", desc: "The track playing in one row, for the Home page.", column: 1, draw: viewNowCompact},
 	{name: "music", title: "Your music", desc: "Six playlists and albums as covers: a tap plays one. Also where music plays.", span: 1, column: 2, draw: viewMusic},
-	{name: "find", title: "Find music", desc: "Search Spotify and play a result with a tap.", span: 1, column: 3, draw: viewFind},
+	{name: "find", title: "Find music", desc: "Search Spotify and play a result with a tap.", span: 1, column: 1, draw: viewFind},
 	{name: "rooms", title: "Rooms", desc: "Every room with its volume, and the other speakers in reach.", span: 1, column: 2, draw: viewRooms},
 	{name: "next", title: "Up next", desc: "The queue after the track playing.", span: 1, column: 3, draw: viewNext},
 	{name: "foryou", title: "For you", desc: "Daily, Fresh and the playlist drafts.", span: 1, column: 3, draw: viewForYou},

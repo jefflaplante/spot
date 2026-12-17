@@ -68,6 +68,10 @@ func rememberAim(ctx context.Context, room, device string, picked bool) {
 	_ = SaveState(ctx, aimKey, aimState{Room: room, Device: device, Picked: picked, At: time.Now()})
 }
 
+// pickHolds is how long a pick nobody played on comes before the room
+// the music is in. After it the pick is only the room last used.
+const pickHolds = 6 * time.Hour
+
 // resolveAim chooses where a play without a room goes. In order: a pick
 // not used yet; the group playing a track, then a playing Connect
 // device, then a paused group that holds a track (among several, the
@@ -104,7 +108,7 @@ func resolveAim(h *Household, cfg Config, s aimState) aim {
 	holds := func(g *Group) bool {
 		return g != nil && g.Source == "" && g.Track != nil && (g.State == "playing" || g.State == "paused")
 	}
-	if s.Picked {
+	if s.Picked && time.Since(s.At) < pickHolds {
 		if a, ok := room(s.Room, "picked"); ok {
 			return a
 		}
@@ -268,6 +272,12 @@ func toolTarget(ctx context.Context, c *pluginCall) (string, any, error) {
 		return "", nil, err
 	}
 	out := "Music you start plays on " + where.text() + "."
+	if c.caller.Limited() {
+		// The agent's pick is held to what its play would be.
+		if err := c.guard.Start(ctx, where.Rooms, "choose where music plays"); err != nil {
+			return "", nil, err
+		}
+	}
 	if a.Default {
 		if c.caller.Limited() {
 			return "", nil, c.guard.refuse(ctx, "the default room is the owner's to set, from the Music page or in spot's config file")
