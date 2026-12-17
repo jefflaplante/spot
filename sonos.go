@@ -1286,6 +1286,7 @@ func lookupSpotifyService(ctx context.Context, ip string) (*spotifyOnSonos, erro
 	for i, s := range svcs.Service {
 		names[i] = s.Name
 	}
+	//lint:ignore ST1005 Spotify is a name
 	return nil, fmt.Errorf("Spotify is not linked in Sonos for this household (services found: %v)", names)
 }
 

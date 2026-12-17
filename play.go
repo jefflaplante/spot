@@ -505,7 +505,7 @@ func Play(ctx context.Context, query, room string, opts ...PlayOption) error {
 				"  Sonos only registers as a Spotify Connect device while the\n"+
 				"  Spotify app (not the Sonos app) is actively driving it. Open\n"+
 				"  the Spotify app on any device, tap the Connect/devices icon,\n"+
-				"  pick the Sonos zone, and play any track — then retry.",
+				"  pick the Sonos zone, and play any track, then retry",
 			room, names)
 	}
 

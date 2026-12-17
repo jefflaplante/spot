@@ -16,7 +16,7 @@ LDFLAGS  ?= -s -w \
             -X main.commit=$(COMMIT) \
             -X main.buildDate=$(BUILD_DATE)
 
-.PHONY: all build install uninstall test vet fmt tidy clean help
+.PHONY: all build install uninstall test test-race vet fmt fmt-check staticcheck ci tidy clean help
 
 all: build
 
@@ -33,13 +33,26 @@ uninstall: ## Remove the installed binary
 	@echo "Removed $(BINDIR)/$(BINARY)"
 
 test: ## Run all tests
-	go test ./...
+	go test ./... -count=1
+
+test-race: ## Run all tests with the race detector
+	go test ./... -race -count=1
 
 vet: ## Run go vet
 	go vet ./...
 
 fmt: ## Format the code
 	gofmt -w .
+
+fmt-check: ## Fail when any file is not gofmt-formatted
+	@out="$$(gofmt -l .)"; if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi
+
+STATICCHECK_VERSION := v0.8.2
+
+staticcheck: ## Run staticcheck (pinned version)
+	go run honnef.co/go/tools/cmd/staticcheck@$(STATICCHECK_VERSION) ./...
+
+ci: build fmt-check vet staticcheck test-race ## Everything the CI workflow runs
 
 tidy: ## Tidy go.mod
 	go mod tidy

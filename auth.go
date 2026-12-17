@@ -128,6 +128,7 @@ func AuthenticateWith(ctx context.Context, o AuthOptions) error {
 	finish := func(ctx context.Context, code string) (*oauth2.Token, error) {
 		tok, err := cfg.Exchange(ctx, code)
 		if err != nil {
+			//lint:ignore ST1005 Spotify is a name
 			return nil, fmt.Errorf("Spotify did not take the code: %w", err)
 		}
 		if err := writeToken(tok); err != nil {
@@ -225,6 +226,7 @@ func parseCallback(pasted, state string) (string, error) {
 // codeFrom checks the answer Spotify sent through the browser.
 func codeFrom(q url.Values, state string, missing error) (string, error) {
 	if e := q.Get("error"); e != "" {
+		//lint:ignore ST1005 Spotify is a name
 		return "", fmt.Errorf("Spotify did not sign you in: %s", e)
 	}
 	code := q.Get("code")
@@ -269,6 +271,7 @@ func authByListener(ctx context.Context, o AuthOptions, state, authURL string, f
 			http.Error(w, "This is not the answer to the sign-in spot is waiting for.", http.StatusForbidden)
 			return
 		}
+		//lint:ignore ST1005 Spotify is a name
 		code, err := codeFrom(q, state, errors.New("Spotify's answer held no code"))
 		var tok *oauth2.Token
 		if err == nil {

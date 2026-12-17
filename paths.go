@@ -99,7 +99,6 @@ func PeekPaths() Files { return resolveFiles(io.Discard, true) }
 
 func tokenPath() string  { return Paths().Token.Path }
 func configPath() string { return Paths().Config.Path }
-func dbPath() string     { return Paths().DB.Path }
 
 // oldPlaces lists where an older version may have left a file, the most
 // likely place first: the plugin data directory, then the working
