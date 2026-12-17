@@ -756,6 +756,19 @@ never overwrites, says so once on stderr, and leaves the old files where
 they were; delete them when you are satisfied. `spot auth status` shows
 where each file is and where it came from.
 
+`spot paths` (add `--json` for a script) is the check that the command
+line and the plugin use the same files. It shows the token, config file
+and database a run would use, what chose each (a variable or the
+default), the variables consulted (a secret only as set or not), and any
+older place that still holds spot's files, with a warning. Unlike every
+other command it copies nothing: a file the next command would copy from
+an older place is named as such. The plugin answers for itself:
+
+```bash
+spot paths                         # what a command typed here would use
+conduit plugins call spot paths    # what the plugin uses
+```
+
 Back these files up yourself: they are outside what `conduit backup`
 carries.
 

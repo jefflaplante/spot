@@ -227,6 +227,7 @@ func PluginManifest() map[string]any {
 
 const pluginGuide = `Music in the house: Spotify played in the Sonos rooms.
 
+- spot_paths says where spot keeps its token, config and database and what chose each place; it is for the owner's checks and shows no secret.
 - Look first: spot_now and spot_rooms say what plays where. Rooms are named as spot_rooms lists them.
 - You never start music on your own. spot_play, resuming, adding a room and moving music are refused outside a conversation with the owner, and during quiet hours. Offer, and act on a yes.
 - Something already playing is not replaced unless the owner agreed: then pass replace true.
@@ -253,6 +254,12 @@ func PluginCall(ctx context.Context, tool string, stdin []byte) PluginResult {
 	}
 	if t == nil {
 		return PluginResult{Error: "spot has no tool named " + tool}
+	}
+	if tool == "paths" {
+		// The report resolves, copies and creates nothing, so it runs
+		// before anything that would.
+		r := PathsReport(pluginVersion)
+		return PluginResult{OK: true, Content: r.Text(), Data: r}
 	}
 	caller := Caller{Origin: req.Context.Origin, Interactive: req.Context.Interactive, Now: pluginNow()}
 	c := &pluginCall{caller: caller, guard: NewGuard(caller, tool), args: req.Args}

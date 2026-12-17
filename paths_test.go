@@ -21,6 +21,8 @@ func freshHome(t *testing.T) (cfgDir, dataDir string) {
 	t.Setenv("SPOT_CONFIG", "")
 	t.Setenv("SPOT_DB_PATH", "")
 	t.Setenv("CONDUIT_PLUGIN_DATA", "")
+	t.Setenv("CONDUIT_DATA_DIR", "")
+	t.Setenv("HOME", root)
 	t.Chdir(t.TempDir())
 	resetForTest()
 	t.Cleanup(resetForTest)
@@ -88,7 +90,7 @@ func mode(t *testing.T, path string) os.FileMode {
 func TestFilesHaveOneHomeByDefault(t *testing.T) {
 	cfgDir, dataDir := freshHome(t)
 	var said bytes.Buffer
-	f := resolveFiles(&said)
+	f := resolveFiles(&said, false)
 	eq(t, "token", f.Token, File{Path: filepath.Join(cfgDir, "token.json"), Source: "default"})
 	eq(t, "config", f.Config, File{Path: filepath.Join(cfgDir, "config.json"), Source: "default"})
 	eq(t, "db", f.DB, File{Path: filepath.Join(dataDir, "spot.db"), Source: "default"})
@@ -99,7 +101,7 @@ func TestFilesHaveOneHomeByDefault(t *testing.T) {
 func TestThePluginDataDirectoryNoLongerMovesAnything(t *testing.T) {
 	cfgDir, dataDir := freshHome(t)
 	t.Setenv("CONDUIT_PLUGIN_DATA", t.TempDir()) // empty: nothing to copy
-	f := resolveFiles(&bytes.Buffer{})
+	f := resolveFiles(&bytes.Buffer{}, false)
 	eq(t, "token", f.Token.Path, filepath.Join(cfgDir, "token.json"))
 	eq(t, "config", f.Config.Path, filepath.Join(cfgDir, "config.json"))
 	eq(t, "db", f.DB.Path, filepath.Join(dataDir, "spot.db"))
@@ -114,7 +116,7 @@ func TestEnvironmentVariablesWin(t *testing.T) {
 	t.Setenv("SPOT_CONFIG", "/somewhere/config")
 	t.Setenv("SPOT_DB_PATH", "/somewhere/db")
 	var said bytes.Buffer
-	f := resolveFiles(&said)
+	f := resolveFiles(&said, false)
 	eq(t, "token", f.Token, File{Path: "/somewhere/token", Source: "env", Env: "SPOTIFY_TOKEN_PATH"})
 	eq(t, "config", f.Config, File{Path: "/somewhere/config", Source: "env", Env: "SPOT_CONFIG"})
 	eq(t, "db", f.DB, File{Path: "/somewhere/db", Source: "env", Env: "SPOT_DB_PATH"})
@@ -134,7 +136,7 @@ func TestFirstRunCopiesFromThePluginDataDirectory(t *testing.T) {
 	writeFile(t, "spot.json", `{"agent_name":"cwd"}`)
 
 	var said bytes.Buffer
-	f := resolveFiles(&said)
+	f := resolveFiles(&said, false)
 	eq(t, "token copied", readFile(t, filepath.Join(cfgDir, "token.json")), "plugin token")
 	eq(t, "config copied", readFile(t, filepath.Join(cfgDir, "config.json")), `{"agent_name":"plugin"}`)
 	eq(t, "db copied", dbMarker(t, filepath.Join(dataDir, "spot.db")), "plugin db")
@@ -163,7 +165,7 @@ func TestFirstRunCopiesFromThePluginDataDirectory(t *testing.T) {
 	// A second run copies nothing and says nothing, and still knows
 	// where the files came from.
 	said.Reset()
-	again := resolveFiles(&said)
+	again := resolveFiles(&said, false)
 	eq(t, "second run said", said.String(), "")
 	eq(t, "second run", again, f)
 }
@@ -176,7 +178,7 @@ func TestFirstRunCopiesFromTheWorkingDirectory(t *testing.T) {
 	wd, _ := os.Getwd()
 
 	var said bytes.Buffer
-	f := resolveFiles(&said)
+	f := resolveFiles(&said, false)
 	eq(t, "token", readFile(t, filepath.Join(cfgDir, "token.json")), "cwd token")
 	eq(t, "config", readFile(t, filepath.Join(cfgDir, "config.json")), `{"agent_name":"cwd"}`)
 	eq(t, "db", dbMarker(t, filepath.Join(dataDir, "spot.db")), "cwd db")
@@ -190,7 +192,7 @@ func TestADatabaseWithoutATokenBesideItIsNotTaken(t *testing.T) {
 	makeDB(t, "spot.db", "someone else's")
 	writeFile(t, "spot.json", `{}`)
 	var said bytes.Buffer
-	f := resolveFiles(&said)
+	f := resolveFiles(&said, false)
 	eq(t, "source", f.DB.Source, "default")
 	eq(t, "said", said.String(), "")
 	if exists(filepath.Join(dataDir, "spot.db")) {
@@ -209,7 +211,7 @@ func TestMigrationNeverOverwrites(t *testing.T) {
 	makeDB(t, filepath.Join(dataDir, "spot.db"), "new db")
 
 	var said bytes.Buffer
-	f := resolveFiles(&said)
+	f := resolveFiles(&said, false)
 	eq(t, "token kept", readFile(t, filepath.Join(cfgDir, "token.json")), "new token")
 	eq(t, "db kept", dbMarker(t, filepath.Join(dataDir, "spot.db")), "new db")
 	eq(t, "token source", f.Token.Source, "default")
@@ -251,4 +253,57 @@ func mustHome(t *testing.T) string {
 		t.Skip("no home directory")
 	}
 	return h
+}
+
+// The paths report copies nothing: with an older store waiting it names
+// the copy the next command would make, and leaves the new place empty.
+func TestPathsReportCopiesNothing(t *testing.T) {
+	cfgDir, dataDir := freshHome(t)
+	old := t.TempDir()
+	writeFile(t, filepath.Join(old, ".spotify-cache"), "plugin token")
+	makeDB(t, filepath.Join(old, "spot.db"), "plugin db")
+	t.Setenv("CONDUIT_PLUGIN", "spot")
+	t.Setenv("CONDUIT_PLUGIN_DATA", old)
+	t.Setenv("SPOTIFY_SECRET", "s3cret-value")
+
+	res := PluginCall(context.Background(), "paths", nil)
+	if !res.OK {
+		t.Fatalf("paths: %s", res.Error)
+	}
+	for _, want := range []string{"run as: conduit plugin", filepath.Join(cfgDir, "token.json"), filepath.Join(dataDir, "spot.db"),
+		"the next spot command copies it from " + filepath.Join(old, ".spotify-cache"), "WARNING: Files of an older spot are at " + old, "set (value hidden)"} {
+		if !strings.Contains(res.Content, want) {
+			t.Errorf("the report lacks %q:\n%s", want, res.Content)
+		}
+	}
+	if strings.Contains(res.Content, "s3cret-value") {
+		t.Errorf("the report shows a secret:\n%s", res.Content)
+	}
+	for _, p := range []string{filepath.Join(cfgDir, "token.json"), filepath.Join(dataDir, "spot.db"), filepath.Join(cfgDir, "migrated.json")} {
+		if _, err := os.Stat(p); err == nil {
+			t.Errorf("the report created %s", p)
+		}
+	}
+
+	// After a real run has copied them, the old files are leftovers.
+	resolveFiles(&bytes.Buffer{}, false)
+	text := PathsReport("test").Text()
+	for _, want := range []string{"default; copied earlier from " + filepath.Join(old, ".spotify-cache"), "Files of an older spot are still at " + old} {
+		if !strings.Contains(text, want) {
+			t.Errorf("after the copy the report lacks %q:\n%s", want, text)
+		}
+	}
+}
+
+// Variables that name a file are reported as what chose it.
+func TestPathsReportNamesTheVariable(t *testing.T) {
+	freshHome(t)
+	t.Setenv("CONDUIT_PLUGIN", "")
+	t.Setenv("SPOT_DB_PATH", "/somewhere/db")
+	text := PathsReport("test").Text()
+	for _, want := range []string{"run as: command line", "/somewhere/db", "chosen by: $SPOT_DB_PATH", "Other stores found\n  none"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the report lacks %q:\n%s", want, text)
+		}
+	}
 }

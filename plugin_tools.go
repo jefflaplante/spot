@@ -26,6 +26,8 @@ func pluginTools() []pluginTool {
 			schema: `"properties":{}`, run: toolNow},
 		{name: "rooms", desc: "Every room with its group, volume and state, and the Spotify Connect devices in reach.",
 			schema: `"properties":{}`, run: toolNow},
+		{name: "paths", desc: "Where spot keeps its files and what chose each place: the token, the config and the database, the environment variables consulted (never a secret's value), and any older place that still holds spot's files. For checking that the command line and the plugin use the same files. Reads only.",
+			schema: `"properties":{}`, run: toolPaths},
 		{name: "search", desc: "Search Spotify for tracks. Returns ids to pass to other tools.",
 			schema: `"properties":{"query":{"type":"string"},"limit":{"type":"integer","minimum":1,"maximum":20}},"required":["query"]`, run: toolSearch},
 		{name: "history", desc: "What was played here, newest first, from spot's own log.",
@@ -122,6 +124,17 @@ func orDefault(n, def, max int) int {
 }
 
 // ---- reads
+
+// toolPaths is answered by PluginCall before anything is resolved or
+// copied; this is the same answer for a caller that comes through the
+// table.
+func toolPaths(_ context.Context, c *pluginCall) (string, any, error) {
+	if err := c.decode(&struct{}{}); err != nil {
+		return "", nil, err
+	}
+	r := PathsReport(pluginVersion)
+	return r.Text(), r, nil
+}
 
 func toolNow(ctx context.Context, c *pluginCall) (string, any, error) {
 	if err := c.decode(&struct{}{}); err != nil {

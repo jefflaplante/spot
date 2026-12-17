@@ -88,9 +88,14 @@ func DataDir() string { return filepath.Join(xdgDir("XDG_DATA_HOME", ".local", "
 // Paths resolves where the three files are, copying files of an older
 // version to the new place the first time nothing is there.
 func Paths() Files {
-	homeOnce.Do(func() { homeFiles = resolveFiles(os.Stderr) })
+	homeOnce.Do(func() { homeFiles = resolveFiles(os.Stderr, false) })
 	return homeFiles
 }
+
+// PeekPaths says where the three files are without copying anything: a
+// file that the next run would copy from an older place has source
+// "pending" and From set.
+func PeekPaths() Files { return resolveFiles(io.Discard, true) }
 
 func tokenPath() string  { return Paths().Token.Path }
 func configPath() string { return Paths().Config.Path }
@@ -117,7 +122,7 @@ func oldPlaces() (token, config, db []string) {
 	return
 }
 
-func resolveFiles(say io.Writer) Files {
+func resolveFiles(say io.Writer, peek bool) Files {
 	oldToken, oldConfig, oldDB := oldPlaces()
 	moved := loadMigrated()
 	changed := false
@@ -130,6 +135,9 @@ func resolveFiles(say io.Writer) Files {
 			for _, from := range old {
 				if st, err := os.Stat(from); err != nil || !st.Mode().IsRegular() {
 					continue
+				}
+				if peek {
+					return File{Path: def, Source: "pending", From: from}
 				}
 				if err := copyFn(from, def); err != nil {
 					if !errors.Is(err, os.ErrExist) {
@@ -274,6 +282,8 @@ func (f File) Describe() string {
 		return "set by " + f.Env
 	case "migrated":
 		return "copied from " + f.From
+	case "pending":
+		return "default; the next run copies it from " + f.From
 	}
 	return "default"
 }

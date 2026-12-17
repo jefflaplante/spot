@@ -396,6 +396,31 @@ func main() {
 	root.AddCommand(authCmd())
 
 	root.AddCommand(&cobra.Command{
+		Use:   "paths",
+		Short: "Which files this run uses, what chose them, and any older place that still holds some",
+		Long: `Show the token, config file and database a command run this way would
+use, what chose each (an environment variable or the default), the
+variables consulted (never a secret's value), and any older place that
+still holds spot's files. Nothing is copied or created: a file the next
+command would copy over from an older place is named as such.
+
+The Conduit plugin answers the same question for itself:
+  conduit plugins call spot paths
+
+spot auth status also checks that the sign-in works.`,
+		Example: "  spot paths\n  spot paths --json",
+		Args:    cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			ver, _, _ := versionInfo()
+			rep := spot.PathsReport(ver)
+			return emit(rep, func() error {
+				fmt.Print(rep.Text())
+				return nil
+			})
+		},
+	})
+
+	root.AddCommand(&cobra.Command{
 		Use:   "version",
 		Short: "Print version, commit SHA, and build date",
 		Args:  cobra.NoArgs,
