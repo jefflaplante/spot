@@ -38,10 +38,15 @@ type Config struct {
 
 // AgentLimits bound the agent.
 type AgentLimits struct {
-	MaxVolume  int      `json:"max_volume"`  // 0 to 100
-	QuietStart string   `json:"quiet_start"` // "22:00", local time; equal to quiet_end for no quiet hours
-	QuietEnd   string   `json:"quiet_end"`
-	Rooms      []string `json:"rooms"` // rooms the agent may play in; empty for all
+	MaxVolume  int    `json:"max_volume"`  // 0 to 100
+	QuietStart string `json:"quiet_start"` // "22:00", in TimeZone when set, else the host's clock; equal to quiet_end for no quiet hours
+	QuietEnd   string `json:"quiet_end"`
+	// TimeZone is the IANA zone the quiet hours live in, like
+	// "America/Los_Angeles". Empty means the host's clock. Set it when the
+	// host runs in UTC on purpose: quiet hours are wall-clock times where
+	// the people are, not where the server is.
+	TimeZone string   `json:"timezone,omitempty"`
+	Rooms    []string `json:"rooms"` // rooms the agent may play in; empty for all
 }
 
 // DefaultConfig is what holds without a config file.
@@ -83,6 +88,11 @@ func (l AgentLimits) validate() error {
 	if _, err := clockMinutes(l.QuietEnd); err != nil {
 		return fmt.Errorf("agent.quiet_end: %w", err)
 	}
+	if l.TimeZone != "" {
+		if _, err := time.LoadLocation(l.TimeZone); err != nil {
+			return fmt.Errorf("agent.timezone: %w", err)
+		}
+	}
 	return nil
 }
 
@@ -95,14 +105,30 @@ func clockMinutes(s string) (int, error) {
 	return t.Hour()*60 + t.Minute(), nil
 }
 
-// Quiet reports whether now falls in the quiet hours.
+// location is the zone the quiet hours are judged in: the configured
+// TimeZone when it loads, else the host's clock. A zone that does not
+// load falls back to the host's clock too; validate refuses one at load,
+// so the guard never runs with it.
+func (l AgentLimits) location() *time.Location {
+	if l.TimeZone == "" {
+		return time.Local
+	}
+	if loc, err := time.LoadLocation(l.TimeZone); err == nil {
+		return loc
+	}
+	return time.Local
+}
+
+// Quiet reports whether now falls in the quiet hours, judged in the
+// configured timezone when there is one, else the host's clock.
 func (l AgentLimits) Quiet(now time.Time) bool {
 	start, err1 := clockMinutes(l.QuietStart)
 	end, err2 := clockMinutes(l.QuietEnd)
 	if err1 != nil || err2 != nil || start == end {
 		return false
 	}
-	m := now.Hour()*60 + now.Minute()
+	t := now.In(l.location())
+	m := t.Hour()*60 + t.Minute()
 	if start < end {
 		return m >= start && m < end
 	}

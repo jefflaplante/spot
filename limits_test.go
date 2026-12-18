@@ -128,8 +128,10 @@ func TestConfigFileSetsTheLimitsAndABrokenOneAllowsNothing(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write(`{"agent": {"max_volume": 25, "quiet_start": "21:00", "quiet_end": "08:00", "rooms": ["Kitchen", "Den"]}}`)
-	g := NewGuard(Caller{Origin: "agent", Interactive: true, Now: at(12, 0)}, "play")
+	write(`{"agent": {"max_volume": 25, "quiet_start": "21:00", "quiet_end": "08:00", "timezone": "America/Los_Angeles", "rooms": ["Kitchen", "Den"]}}`)
+	la, _ := time.LoadLocation("America/Los_Angeles")
+	day := time.Date(2026, 12, 12, 12, 0, 0, 0, la) // noon where the quiet hours are
+	g := NewGuard(Caller{Origin: "agent", Interactive: true, Now: day}, "play")
 	if v, err := g.Volume(ctx, "Kitchen", 60, 10); err != nil || v != 25 {
 		t.Fatalf("cap from the file: %d %v", v, err)
 	}
@@ -141,7 +143,7 @@ func TestConfigFileSetsTheLimitsAndABrokenOneAllowsNothing(t *testing.T) {
 	}
 
 	write(`{"agent": {"max_volume": 400}}`)
-	g = NewGuard(Caller{Origin: "agent", Interactive: true, Now: at(12, 0)}, "play")
+	g = NewGuard(Caller{Origin: "agent", Interactive: true, Now: day}, "play")
 	if _, err := g.Volume(ctx, "Kitchen", 10, 20); !IsRefusal(err) {
 		t.Fatalf("a broken config must not lift the limits, got %v", err)
 	}
@@ -151,6 +153,16 @@ func TestConfigFileSetsTheLimitsAndABrokenOneAllowsNothing(t *testing.T) {
 	// The owner is not locked out by it.
 	if v, err := NewGuard(Caller{Origin: "tap"}, "volume").Volume(ctx, "Kitchen", 55, 20); err != nil || v != 55 {
 		t.Fatalf("tap with a broken config: %d %v", v, err)
+	}
+
+	// A timezone that does not exist is a broken config too.
+	write(`{"agent": {"max_volume": 25, "timezone": "Mars/Olympus"}}`)
+	if _, err := LoadConfig(); err == nil {
+		t.Fatal("an unknown timezone must break the config")
+	}
+	g = NewGuard(Caller{Origin: "agent", Interactive: true, Now: at(12, 0)}, "play")
+	if err := g.Start(ctx, []string{"Kitchen"}, "play"); !IsRefusal(err) {
+		t.Fatalf("a broken timezone must allow the agent nothing: got %v", err)
 	}
 }
 

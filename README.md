@@ -982,6 +982,7 @@ commands are never limited.
     "max_volume": 40,
     "quiet_start": "22:00",
     "quiet_end": "07:00",
+    "timezone": "America/Los_Angeles",
     "rooms": []
   }
 }
@@ -989,6 +990,11 @@ commands are never limited.
 
 - The agent's volume is capped at `max_volume`.
 - In quiet hours the agent makes nothing louder and starts nothing.
+- `timezone` names where the quiet hours are, an IANA name like
+  `America/Los_Angeles`. Without it quiet hours follow the host's clock;
+  set it when the server runs in UTC on purpose. A name the zone
+  database does not know breaks the config, and the agent is then
+  allowed nothing the limits cover.
 - The agent starts music only when you ask in a conversation, never on
   its own and never from a timer.
 - `rooms` lists the rooms the agent may play in; empty means every room.
