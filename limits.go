@@ -9,6 +9,10 @@ import (
 	"os"
 	"strings"
 	"time"
+	// The zone database, built in: the agent's timezone must load on a
+	// host without /usr/share/zoneinfo (a minimal container), or the
+	// config breaks and the agent is allowed nothing.
+	_ "time/tzdata"
 )
 
 // Limits: what the agent may do with the speakers. They live in spot's
