@@ -725,7 +725,7 @@ Credentials and overrides are environment variables.
 | `SPOTIFY_TOKEN_PATH`   | no       | `~/.config/spot/token.json`          | The sign-in. Mode `0600`.                                     |
 | `SPOT_CONFIG`          | no       | `~/.config/spot/config.json`         | The agent's limits. See [What the agent may do](#what-the-agent-may-do). |
 | `SPOT_DB_PATH`         | no       | `~/.local/share/spot/spot.db`        | History, drafts and the plugin's state. Mode `0600`. See [Privacy](#privacy). |
-| `SONOS_HOST`           | no       |                                      | Skip SSDP discovery; use this Sonos IP for topology lookup.   |
+| `SONOS_HOST`           | no       |                                      | A Sonos speaker to ask first for the household (one that stays on). If it does not answer within 1.5 s, spot tries the speaker that answered last, then an SSDP search. |
 | `SONOS_SN`             | no       | `1`                                  | Spotify "service number" in Sonos. Try `2` or `3` if playback fails on the Sonos path. |
 
 ### Where spot keeps its files

@@ -1065,20 +1065,28 @@ func browseQueue(ctx context.Context, ip string) ([]QueueTrack, error) {
 
 // ---- discovery ------------------------------------------------------------
 
-// loadZoneGroupState reads the household's topology from any one speaker:
-// SONOS_HOST when set; else the speaker that answered last time, which
-// answers in milliseconds; else the first speaker to answer an SSDP
-// search. Waiting out a whole search took three seconds on every call,
-// and every tool and view of the plugin reads the topology.
+// loadZoneGroupState reads the household's topology from any one speaker.
+// It asks, in turn and each for at most knownSpeakerWait: SONOS_HOST when
+// set, then the speaker that answered last time. Either answers in
+// milliseconds. If neither does (off, moved to another address), it falls
+// back to an SSDP search and takes the first speaker to answer. Waiting
+// out a whole search took three seconds on every call, and every tool and
+// view of the plugin reads the topology.
 func loadZoneGroupState(ctx context.Context) ([]zoneGroup, error) {
-	if v := os.Getenv("SONOS_HOST"); v != "" {
-		return getZoneGroupState(ctx, v)
-	}
-	if host := knownSpeaker(); host != "" {
+	configured := strings.TrimSpace(os.Getenv("SONOS_HOST"))
+	tried := map[string]bool{}
+	for _, host := range []string{configured, knownSpeaker()} {
+		if host == "" || tried[host] {
+			continue
+		}
+		tried[host] = true
 		quick, cancel := context.WithTimeout(ctx, knownSpeakerWait)
 		zg, err := getZoneGroupState(quick, host)
 		cancel()
 		if err == nil && len(zg) > 0 {
+			if host != configured {
+				rememberSpeaker(host)
+			}
 			return zg, nil
 		}
 	}
@@ -1087,6 +1095,9 @@ func loadZoneGroupState(ctx context.Context) ([]zoneGroup, error) {
 		return nil, fmt.Errorf("ssdp discovery: %w", err)
 	}
 	if len(ips) == 0 {
+		if configured != "" {
+			return nil, fmt.Errorf("the Sonos speaker at SONOS_HOST=%s did not answer, and no speaker answered an SSDP search", configured)
+		}
 		return nil, fmt.Errorf("no Sonos speakers found via SSDP — set SONOS_HOST=<ip> to bypass discovery if multicast is blocked")
 	}
 	zg, err := getZoneGroupState(ctx, ips[0])
