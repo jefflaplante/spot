@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -686,11 +687,27 @@ func playQueueOnSonos(ctx context.Context, zone *Zone, tracks []*trackInfo, cfg 
 	if err := clearQueue(ctx, ip); err != nil {
 		return fmt.Errorf("clear queue: %w", err)
 	}
-	for _, t := range tracks {
+	// The first track is queued and played before the rest are added:
+	// each add is a round trip to the speaker, and a long list kept the
+	// music waiting for all of them.
+	if len(tracks) > 0 {
+		if _, err := addURIToQueue(ctx, ip, tracks[0], cfg); err != nil {
+			return fmt.Errorf("queue %s: %w", tracks[0].TrackID, err)
+		}
+	}
+	if err := startQueue(ctx, ip, zone); err != nil {
+		return err
+	}
+	for _, t := range tracks[min(1, len(tracks)):] {
 		if _, err := addURIToQueue(ctx, ip, t, cfg); err != nil {
 			return fmt.Errorf("queue %s: %w", t.TrackID, err)
 		}
 	}
+	return nil
+}
+
+// startQueue makes the zone's queue what plays, from its first track.
+func startQueue(ctx context.Context, ip string, zone *Zone) error {
 
 	queueURI := fmt.Sprintf("x-rincon-queue:%s#0", zone.UUID)
 	setBody := fmt.Sprintf(`<?xml version="1.0" encoding="utf-8"?>
@@ -1048,24 +1065,86 @@ func browseQueue(ctx context.Context, ip string) ([]QueueTrack, error) {
 
 // ---- discovery ------------------------------------------------------------
 
+// loadZoneGroupState reads the household's topology from any one speaker:
+// SONOS_HOST when set; else the speaker that answered last time, which
+// answers in milliseconds; else the first speaker to answer an SSDP
+// search. Waiting out a whole search took three seconds on every call,
+// and every tool and view of the plugin reads the topology.
 func loadZoneGroupState(ctx context.Context) ([]zoneGroup, error) {
-	var anyIP string
 	if v := os.Getenv("SONOS_HOST"); v != "" {
-		anyIP = v
-	} else {
-		ips, err := discoverSonos(ctx, discoveryFor)
-		if err != nil {
-			return nil, fmt.Errorf("ssdp discovery: %w", err)
-		}
-		if len(ips) == 0 {
-			return nil, fmt.Errorf("no Sonos speakers found via SSDP — set SONOS_HOST=<ip> to bypass discovery if multicast is blocked")
-		}
-		anyIP = ips[0]
+		return getZoneGroupState(ctx, v)
 	}
-	return getZoneGroupState(ctx, anyIP)
+	if host := knownSpeaker(); host != "" {
+		quick, cancel := context.WithTimeout(ctx, knownSpeakerWait)
+		zg, err := getZoneGroupState(quick, host)
+		cancel()
+		if err == nil && len(zg) > 0 {
+			return zg, nil
+		}
+	}
+	ips, err := discoverSonos(ctx, discoveryFor)
+	if err != nil {
+		return nil, fmt.Errorf("ssdp discovery: %w", err)
+	}
+	if len(ips) == 0 {
+		return nil, fmt.Errorf("no Sonos speakers found via SSDP — set SONOS_HOST=<ip> to bypass discovery if multicast is blocked")
+	}
+	zg, err := getZoneGroupState(ctx, ips[0])
+	if err == nil {
+		rememberSpeaker(ips[0])
+	}
+	return zg, err
+}
+
+// knownSpeakerWait is how long the remembered speaker has to answer
+// before a search is made instead (it has moved, or is off).
+const knownSpeakerWait = 1500 * time.Millisecond
+
+// speakerFile is where the speaker that last answered is remembered:
+// spot's cache directory, shared by the command line and the plugin.
+func speakerFile() string {
+	dir, err := os.UserCacheDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(dir, "spot", "sonos-host")
+}
+
+func knownSpeaker() string {
+	p := speakerFile()
+	if p == "" {
+		return ""
+	}
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
+}
+
+// rememberSpeaker saves host for the next call. A failure only costs the
+// next call a search.
+func rememberSpeaker(host string) {
+	p := speakerFile()
+	if p == "" || knownSpeaker() == host {
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		return
+	}
+	tmp := p + ".tmp"
+	if os.WriteFile(tmp, []byte(host+"\n"), 0o600) == nil {
+		_ = os.Rename(tmp, p)
+	}
 }
 
 func discoverSonos(ctx context.Context, timeout time.Duration) ([]string, error) {
+	return searchSonos(ctx, timeout, true)
+}
+
+// searchSonos sends an SSDP search and collects the speakers that answer
+// until timeout, or only the first when firstOnly.
+func searchSonos(ctx context.Context, timeout time.Duration, firstOnly bool) ([]string, error) {
 	dst, err := net.ResolveUDPAddr("udp4", ssdpAddr)
 	if err != nil {
 		return nil, err
@@ -1107,6 +1186,10 @@ func discoverSonos(ctx context.Context, timeout time.Duration) ([]string, error)
 		if !seen[ip] {
 			seen[ip] = true
 			ips = append(ips, ip)
+		}
+		if firstOnly {
+			// Any one speaker knows the whole household.
+			break
 		}
 	}
 	return ips, nil
