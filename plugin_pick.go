@@ -932,3 +932,19 @@ func seedName(ctx context.Context, seed string) string {
 	}
 	return seed
 }
+
+func toolDismiss(ctx context.Context, c *pluginCall) (string, any, error) {
+	var a struct {
+		What string `json:"what"`
+	}
+	if err := c.decode(&a); err != nil {
+		return "", nil, err
+	}
+	if a.What != "lists_note" {
+		return "", nil, errors.New("only lists_note can be dismissed")
+	}
+	if err := dismissListsFailure(ctx); err != nil {
+		return "", nil, err
+	}
+	return "The note is put away until the lists fail for another reason.", nil, nil
+}

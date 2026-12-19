@@ -152,7 +152,7 @@ func TestThroughTheGateway(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(m.Tools) != 28 || len(m.Views) != 14 {
+	if len(m.Tools) != 29 || len(m.Views) != 14 {
 		t.Fatalf("manifest has %d tools and %d views", len(m.Tools), len(m.Views))
 	}
 	// The timer reads the rooms and says when to come back.

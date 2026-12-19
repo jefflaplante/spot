@@ -1095,7 +1095,9 @@ drafts are in `spot.db`).
 
 - **Tools.** Reads: `now`, `rooms`, `find`, `search`, `history`, `stats`,
   `top`, `recent`, `playlists`, `mix`, `daily`, `fresh`, `deeper`,
-  `rabbithole`.
+  `rabbithole`, and `dismiss` (the For you tile's Dismiss button: puts
+  away the note on why today's lists failed, until they fail for another
+  reason).
   Writes: `play`, `target`, `transport`, `volume`, `rooms_set`, `rooms_move`,
   `queue`, `feedback`, `mark`, `like`, `draft`, `playlist`, and `tick` for
   the gateway's timer (the agent and a tap are refused it). `paths` is

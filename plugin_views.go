@@ -784,7 +784,9 @@ func viewForYou(ctx context.Context, v *viewCall) (string, node) {
 
 	var kids []node
 	if why := ListsFailure(ctx); why != "" {
-		kids = append(kids, text("Could not make today's lists: "+why, "tone", "warn"))
+		kids = append(kids, stack("v", 6,
+			text("Could not make today's lists: "+why, "tone", "warn"),
+			button("dismiss-lists-note", "Dismiss", "dismiss", node{"what": "lists_note"})))
 	}
 	drafts, _ := ListDrafts(ctx)
 	if v.Rich() && v.Sheets() {

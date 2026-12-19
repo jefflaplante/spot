@@ -281,6 +281,9 @@ func (s *server) call(pc *plugin.Call, tool string, write bool, run toolFunc) (*
 		// A search reads Spotify and no speaker, and shows on one tile.
 		res.Changed = []string{"find"}
 	}
+	if tool == "dismiss" && err == nil {
+		res.Changed = []string{"foryou"}
+	}
 	if tool == "target" && err == nil && !hasString(res.Changed, "target_sheet") {
 		// A new default shows on the sheet and on no tile.
 		res.Changed = append(res.Changed, "target_sheet")

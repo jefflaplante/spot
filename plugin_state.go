@@ -332,6 +332,9 @@ type builtMark struct {
 	// Error is why the last build failed, in one short line; "" after a
 	// build that worked.
 	Error string `json:"error,omitempty"`
+	// Dismissed is the reason the owner put away on the tile: not shown
+	// again until a different one comes up.
+	Dismissed string `json:"dismissed,omitempty"`
 }
 
 func loadBuiltMark(ctx context.Context) builtMark {
@@ -342,7 +345,20 @@ func loadBuiltMark(ctx context.Context) builtMark {
 
 // ListsFailure is why Daily and Fresh could not be made at the last try,
 // "" when the last build worked or none was tried.
-func ListsFailure(ctx context.Context) string { return loadBuiltMark(ctx).Error }
+func ListsFailure(ctx context.Context) string {
+	m := loadBuiltMark(ctx)
+	if m.Error == m.Dismissed {
+		return ""
+	}
+	return m.Error
+}
+
+// dismissListsFailure puts away the reason the For you tile shows, until
+// a build fails for another reason.
+func dismissListsFailure(ctx context.Context) error {
+	var mark builtMark
+	return UpdateState(ctx, builtKey, &mark, func(bool) error { mark.Dismissed = mark.Error; return nil })
+}
 
 // rebuildDue reports whether Daily and Fresh are due: once a day, at or
 // after six in the morning, and no more often than every half hour when

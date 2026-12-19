@@ -540,6 +540,27 @@ func TestAFailedBuildIsSaidOnTheForYouTile(t *testing.T) {
 	if why := ListsFailure(ctxT(t)); len(why) > 150 || strings.Contains(why, "\n") {
 		t.Fatalf("not a short reason: %q", why)
 	}
+	if !strings.Contains(tile, "dismiss-lists-note") {
+		t.Fatalf("the note has no Dismiss button: %s", tile)
+	}
+
+	// Dismissed, the note stays away while the reason is the same.
+	res = mustOK(t, call(t, "dismiss", "tap", false, map[string]any{"what": "lists_note"}))
+	if !hasString(res.Changed, "foryou") {
+		t.Fatalf("the tile was not redrawn: %v", res.Changed)
+	}
+	if tile := view(t, "foryou", nil); strings.Contains(tile, "Could not make") {
+		t.Fatalf("the note stayed after Dismiss: %s", tile)
+	}
+	// Another reason is shown again; then the first one is put back as it
+	// was, for the rest of the test.
+	var m builtMark
+	first := ""
+	_ = UpdateState(ctxT(t), builtKey, &m, func(bool) error { first, m.Error = m.Error, "another reason"; return nil })
+	if !strings.Contains(view(t, "foryou", nil), "Could not make today's lists: another reason") {
+		t.Fatal("a new reason was not shown")
+	}
+	_ = UpdateState(ctxT(t), builtKey, &m, func(bool) error { m.Error, m.Dismissed = first, ""; return nil })
 
 	// Not tried again at once; after half an hour it is, and a build
 	// that works clears the note.

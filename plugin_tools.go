@@ -53,6 +53,8 @@ func (s *server) tools() []plugin.Tool {
 		s.tool("rooms", read, "Every room with its group, volume and state, and the Spotify Connect devices in reach.", none, toolNow),
 		s.tool("find", read, "Search Spotify for artists, albums, playlists and tracks at once, and show the answer on the Music page's Find music tile. Returns spotify: addresses to pass to spot_play as uri. clear true empties the tile.",
 			jsonschema.Object(map[string]any{"q": jsonschema.String("Words to search for."), "clear": propBool()}), toolFind),
+		s.tool("dismiss", read, "Put away the For you tile's note on why today's lists could not be made (what: lists_note), until they fail for another reason.",
+			jsonschema.Object(map[string]any{"what": propString("enum", []string{"lists_note"})}, "what"), toolDismiss),
 		s.tool("search", read, "Search Spotify for tracks. Returns ids to pass to other tools.",
 			jsonschema.Object(map[string]any{"query": propString(), "limit": propInt("minimum", 1, "maximum", 20)}, "query"), toolSearch),
 		s.tool("history", read, "What was played here, newest first, from spot's own log.",
