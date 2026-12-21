@@ -3,7 +3,7 @@ module github.com/jefflaplante/spot
 go 1.25.0
 
 require (
-	github.com/jefflaplante/aegis-plugin-sdk v0.1.0
+	github.com/jefflaplante/aegis-plugin-sdk v0.1.3
 	github.com/spf13/cobra v1.10.2
 	github.com/zmb3/spotify/v2 v2.4.3
 	golang.org/x/oauth2 v0.36.0
