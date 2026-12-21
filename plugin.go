@@ -29,7 +29,7 @@ import (
 // the timer keep fresh.
 
 // pluginVersion is reported in the manifest.
-const pluginVersion = "0.7.0"
+const pluginVersion = "0.8.0"
 
 // pluginNow is the clock, replaced in tests.
 var pluginNow = time.Now

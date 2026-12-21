@@ -1030,7 +1030,8 @@ this, so a tap starts music without a room being chosen first.
 The Music page says where that is ("Plays on Kitchen") on the Your music
 tile and on Now playing when nothing plays. The button opens a sheet of
 the rooms and the Spotify devices in reach; a tap on one picks it. Each
-room of the Rooms tile has **Play here**, which does the same.
+room of the Rooms tile has **Play here**, which does the same; on a
+compact gateway (below) it is the room's small round speaker button.
 
 To set the default room, either
 
@@ -1127,10 +1128,10 @@ drafts are in `spot.db`).
   and a card for every draft; on an older gateway the same things are
   labels and list rows, and the header line is left out. Each tile names its column for a wide page: now
   playing over Find music and recently played; Your music over the rooms; what is next over For you.
-- **Your music.** Six playlists and albums as covers; a tap plays one
-  where music plays and replaces the queue. The six are the albums and
+- **Your music.** Playlists and albums as covers; a tap plays one
+  where music plays and replaces the queue. The covers (up to 18) are the albums and
   playlists spot itself started most often in the last 30 days (the
-  newest first among equals). When those are fewer than six they are
+  newest first among equals). When those are fewer than 18 they are
   topped up with the albums and playlists the Spotify account played
   lately on any device, then with your playlists and saved albums in
   turn. A cover that stays on the shelf keeps its place; a new one takes
@@ -1139,7 +1140,22 @@ drafts are in `spot.db`).
   nothing. **More…** lists every playlist and saved album; hold a row
   (or swipe it) for Play next, Add to queue and Play on…. The covers
   need a gateway and a client with the picture button of
-  `surface.rich.v1`; older ones show the six as a list.
+  `surface.rich.v1`; older ones show the first six as a list.
+- **Compact tiles.** A gateway that lists `surface.compact.v1` in the
+  view request is drawn denser tiles. Rooms: one line per room, led by a
+  small round speaker whose look is the room's state (filled: plays and
+  music starts here; ring: music starts here; dim: plays; outline: idle)
+  and whose label (hover help on the Mac, a long press on a phone) says
+  it in words; a click makes it the room music starts in. Then the room,
+  the rooms grouped with it, what plays, and a short volume slider. "Move
+  music…", "Group…" and "N other speakers ›" are links under the rooms.
+  Your music: up to 18 small covers, six across, a name under each, and
+  "More…" and "Plays on …" as links. For you: Daily, Fresh and every
+  draft as small covers (DRAFT on a draft), the draft's name a link to
+  its sheet. Find music: the last searches as one line of links with
+  "clear" at the right, artists as name links, small thumbnails on the
+  rows; the artist sheet's choices are links. Recently: a cover on each
+  row and one line of artist, rooms and plays.
 - **Find music.** A field that searches Spotify without the agent: the
   answer is artists, albums, playlists and tracks with their pictures,
   and a tap plays one. An artist opens a sheet with Top tracks, Deeper

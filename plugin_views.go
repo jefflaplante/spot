@@ -39,7 +39,7 @@ func (s *server) views() []plugin.View {
 	return []plugin.View{
 		s.view(plugin.View{Name: "now", Title: "Now playing", Description: "The track playing, with transport, like and volume.", Span: 1, Column: 1}, viewNow),
 		s.view(plugin.View{Name: "now_compact", Title: "Now playing", Description: "The track playing in one row, for the Home page.", Column: 1}, viewNowCompact),
-		s.view(plugin.View{Name: "music", Title: "Your music", Description: "Six playlists and albums as covers: a tap plays one. Also where music plays.", Span: 1, Column: 2}, viewMusic),
+		s.view(plugin.View{Name: "music", Title: "Your music", Description: "Your most played playlists and albums as covers: a tap plays one. Also where music plays.", Span: 1, Column: 2}, viewMusic),
 		s.view(plugin.View{Name: "find", Title: "Find music", Description: "Search Spotify and play a result with a tap.", Span: 1, Column: 1}, viewFind),
 		s.view(plugin.View{Name: "rooms", Title: "Rooms", Description: "Every room with its volume, and the other speakers in reach.", Span: 1, Column: 2}, viewRooms),
 		s.view(plugin.View{Name: "next", Title: "Up next", Description: "The queue after the track playing.", Span: 1, Column: 3}, viewNext),
@@ -422,6 +422,9 @@ func viewRooms(ctx context.Context, v *viewCall) (string, node) {
 	if h == nil || len(h.Groups) == 0 {
 		return "", text("The rooms have not been read yet.", "tone", "muted")
 	}
+	if v.compact() {
+		return viewRoomsCompact(ctx, v)
+	}
 	var kids []node
 	first := true
 	speakers := 0
@@ -510,32 +513,7 @@ func viewRooms(ctx context.Context, v *viewCall) (string, node) {
 				"sheet", scene.Sheet("rooms_sheet", node{"mode": "group"}))))
 	}
 	kids = append(kids, text("Other speakers", "style", "label"))
-	for i := range h.Connect {
-		d := &h.Connect[i]
-		what := "Spotify Connect · idle"
-		if d.Playing {
-			what = "Spotify Connect · playing " + trackText(d.Track)
-		} else if d.Active {
-			what = "Spotify Connect · active"
-		}
-		id := scene.Slug(d.Name)
-		row := stack("h", 8,
-			stack("v", 2, text(d.Name+" ("+deviceKind(d)+")", "weight", "medium"), text(what, "style", "caption", "tone", "muted")))
-		row["children"].([]node)[0]["grow"] = 1
-		if d.Playing {
-			row["children"] = append(row["children"].([]node),
-				round("dev-pause-"+id, "Pause "+d.Name, "pause", "transport", node{"action": "pause", "device": d.Name}),
-				round("dev-next-"+id, "Next on "+d.Name, "next", "transport", node{"action": "next", "device": d.Name}))
-		}
-		row["align"] = "center"
-		kids = append(kids, row)
-		if d.Type != "Smartphone" {
-			kids = append(kids, volumeSlider("dev-vol-"+id, d.Name+" volume", d.Volume, "muted", node{"device": d.Name}))
-		}
-	}
-	if len(h.Connect) == 0 {
-		kids = append(kids, text("None in reach.", "tone", "muted"))
-	}
+	kids = append(kids, otherSpeakers(h)...)
 	return "", stack("v", 8, kids...)
 }
 
@@ -547,6 +525,9 @@ func viewRoomsSheet(ctx context.Context, v *viewCall) (string, node) {
 	h := v.state.Household
 	if h == nil {
 		return "Rooms", text("The rooms have not been read yet.", "tone", "muted")
+	}
+	if a.Mode == "others" {
+		return viewOtherSpeakers(h)
 	}
 	g, d := v.state.focus()
 	if g == nil && d == nil {
@@ -751,6 +732,12 @@ func spanText(ms int64) string {
 // ---- for you
 
 func viewForYou(ctx context.Context, v *viewCall) (string, node) {
+	if v.compact() {
+		if kids := v.forYouCompact(ctx); len(kids) > 0 {
+			return "", stack("v", 10, kids...)
+		}
+		return "", text("Daily and Fresh are made each morning at six. Drafts appear here when one is started.", "tone", "muted")
+	}
 	var cards []node
 	card := func(key, what, title, madeWord string) {
 		b := loadBuilt(ctx, key)
@@ -949,19 +936,22 @@ func viewRecent(ctx context.Context, v *viewCall) (string, node) {
 		t := r.first.Track
 		it := node{"id": "h" + strconv.FormatInt(r.first.ID, 10), "ref": t.TrackID, "title": t.Title,
 			"meta": dayClock(r.first.OccurredAt, now)}
-		if t.Artist != "" {
-			it["subtitle"] = t.Artist
-		}
-		// Where it played, and how often when more than once.
-		var detail []string
-		if len(r.rooms) > 0 {
-			detail = append(detail, strings.Join(r.rooms, ", "))
-		}
-		if r.plays > 1 {
-			detail = append(detail, fmt.Sprintf("%d plays", r.plays))
-		}
-		if len(detail) > 0 {
-			it["preview"] = strings.Join(detail, " · ")
+		// The cover, from the track cache or the rooms as last read. A
+		// gateway that does not draw thumbnails is sent the row without.
+		thumb(it, &TrackView{Title: t.Title, Album: t.Album, ImageURL: v.state.coverOf(t.TrackID, t.ImageURL)})
+		if v.compact() {
+			// Who, where it played, and how often, on one line under the title.
+			if sub := recentSubtitle(t.Artist, r.rooms, r.plays); sub != "" {
+				it["subtitle"] = sub
+			}
+		} else {
+			if t.Artist != "" {
+				it["subtitle"] = t.Artist
+			}
+			// Where it played, and how often when more than once.
+			if where := recentSubtitle("", r.rooms, r.plays); where != "" {
+				it["preview"] = where
+			}
 		}
 		if neverAgain(verdicts[t.TrackID]) {
 			it["badge"] = "NEVER"
@@ -970,7 +960,11 @@ func viewRecent(ctx context.Context, v *viewCall) (string, node) {
 		}
 		items = append(items, it)
 	}
-	return "", scene.With(scene.List("history", items...), "empty", "Nothing played yet.",
+	history := scene.List("history", items...)
+	if v.compact() {
+		history["image_size"] = "s"
+	}
+	return "", scene.With(history, "empty", "Nothing played yet.",
 		"actions", []node{scene.RowAction("queue", "Queue", "pin", "accent", "keep", "queue", node{"action": "add", "query": "spotify:track:{{item.ref}}"})},
 		"leading", []string{"queue"})
 }

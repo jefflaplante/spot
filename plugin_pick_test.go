@@ -27,7 +27,9 @@ func TestAColdPagePlaysFromACover(t *testing.T) {
 		t.Fatalf("the idle Now playing tile offers no way to choose a room: %s", now)
 	}
 	shelf := loadShelf(ctxT(t))
-	eq(t, "covers", len(shelf.Six), shelfSize)
+	if n := len(shelf.Six); n < shelfShown || n > shelfSize {
+		t.Fatalf("covers: got %d, want %d to %d", n, shelfShown, shelfSize)
+	}
 	first := shelf.Six[0]
 
 	// With four rooms and nothing to go by, a cover asks where: its sheet
@@ -233,7 +235,9 @@ func TestTheSixCovers(t *testing.T) {
 		t.Fatal(err)
 	}
 	after := loadShelf(ctxT(t)).Six
-	eq(t, "still six", len(after), shelfSize)
+	if len(after) < len(before) || len(after) > shelfSize {
+		t.Fatalf("covers after a rebuild: got %d, had %d", len(after), len(before))
+	}
 	found := false
 	for i, p := range after {
 		if p.Name == "Night drive" {
@@ -259,7 +263,7 @@ func TestTheSixCovers(t *testing.T) {
 	// The library fails: the shelf stays and the timer tries again later.
 	w.spotify.Fail = map[string]int{"playlists": 500, "saved-albums": 500, "recent": 500}
 	_ = rebuildShelf(ctxT(t), at(16, 30))
-	eq(t, "shelf kept", len(loadShelf(ctxT(t)).Six), shelfSize)
+	eq(t, "shelf kept", len(loadShelf(ctxT(t)).Six), len(after))
 }
 
 func TestShelfTiming(t *testing.T) {

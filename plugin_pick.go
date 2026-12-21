@@ -350,7 +350,10 @@ func (p Pick) caption() string {
 
 // shelfState is what the Your music tile and its sheet draw.
 type shelfState struct {
-	// Six are the covers of the tile, in the order they are shown.
+	// Six are the covers of the tile, in the order they are shown: up to
+	// shelfSize of them (the name is from when there were six; a state file
+	// written then still reads). A client that cannot draw small covers is
+	// shown the first shelfShown.
 	Six []Pick `json:"six"`
 	// More is the longer list: the playlists, then the saved albums.
 	More []Pick `json:"more,omitempty"`
@@ -363,7 +366,7 @@ type shelfState struct {
 }
 
 const (
-	shelfSize = 6
+	shelfSize = 18
 	// shelfWindow is how far back spot's own history counts.
 	shelfWindow = 30 * 24 * time.Hour
 	// shelfEvery is how often the timer builds the shelf again.

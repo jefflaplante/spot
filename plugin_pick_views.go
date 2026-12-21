@@ -126,6 +126,13 @@ func viewMusic(ctx context.Context, v *viewCall) (string, node) {
 		}
 		return "", stack("v", 10, text(msg, "tone", "muted"), v.playsOn(ctx, "aim-music"))
 	}
+	if v.compact() {
+		return "", v.musicCompact(ctx, sh.Six)
+	}
+	shown := sh.Six
+	if len(shown) > shelfShown {
+		shown = shown[:shelfShown]
+	}
 	// The six covers are buttons with pictures, which only a gateway with
 	// the rich additions draws: any other is given them as rows, laid out
 	// here.
@@ -135,7 +142,7 @@ func viewMusic(ctx context.Context, v *viewCall) (string, node) {
 		// when nothing says.
 		asks := v.Sheets() && !v.aim(ctx).ok()
 		var cards []node
-		for _, p := range sh.Six {
+		for _, p := range shown {
 			_, pid := uriKind(p.URI)
 			card := node{"type": "action", "action_id": "pick-" + p.Kind[:1] + "-" + pid, "label": p.Name}
 			if asks {
@@ -157,7 +164,7 @@ func viewMusic(ctx context.Context, v *viewCall) (string, node) {
 		}
 		body = scene.With(scene.Grid(3, cards...), "gap", 10)
 	} else {
-		body = v.pickList(ctx, "shelf", sh.Six, shelfSize, "")
+		body = v.pickList(ctx, "shelf", shown, shelfShown, "")
 	}
 	var more node
 	switch {
@@ -197,6 +204,18 @@ func viewFind(ctx context.Context, v *viewCall) (string, node) {
 	field := scene.With(scene.List("search"), "compose", scene.Compose("Artist, album, playlist or track", "find", node{"q": "{{input.text}}"}))
 	kids := []node{field}
 
+	if v.compact() {
+		if r := v.recentSearches(st); r != nil {
+			kids = append(kids, r)
+		}
+	} else {
+		kids = v.recentButtons(st, kids)
+	}
+	return v.findResults(ctx, st, kids)
+}
+
+// recentButtons is the earlier form of the recent searches: a button each.
+func (v *viewCall) recentButtons(st *findState, kids []node) []node {
 	// The last few searches, one tap each.
 	var again []node
 	for i, s := range st.Searches {
@@ -211,7 +230,19 @@ func viewFind(ctx context.Context, v *viewCall) (string, node) {
 	if len(again) > 0 {
 		kids = append(kids, stack("h", 8, again...))
 	}
+	return kids
+}
 
+// findResults draws what the search found under kids: what was played
+// lately when nothing was looked for. In the compact layout the artists
+// are a line of links and the rows have small thumbnails.
+func (v *viewCall) findResults(ctx context.Context, st *findState, kids []node) (string, node) {
+	small := func(list node) node {
+		if v.compact() {
+			list["image_size"] = "s"
+		}
+		return list
+	}
 	if st.Query == "" {
 		sh := loadShelf(ctx)
 		recent := sh.Recent
@@ -222,7 +253,7 @@ func viewFind(ctx context.Context, v *viewCall) (string, node) {
 			kids = append(kids, text("Search Spotify, then tap a result to play it.", "tone", "muted"))
 			return "", stack("v", 10, kids...)
 		}
-		kids = append(kids, text("Played lately", "style", "label"), v.pickList(ctx, "lately", recent, 5, ""))
+		kids = append(kids, text("Played lately", "style", "label"), small(v.pickList(ctx, "lately", recent, 5, "")))
 		return "", stack("v", 10, kids...)
 	}
 
@@ -233,7 +264,11 @@ func viewFind(ctx context.Context, v *viewCall) (string, node) {
 			return
 		}
 		found = true
-		kids = append(kids, text(label, "style", "label"), v.pickList(ctx, id, picks, len(picks), ""))
+		if id == "found-artists" && v.compact() {
+			kids = append(kids, text(label, "style", "label"), artistLinks(picks))
+			return
+		}
+		kids = append(kids, text(label, "style", "label"), small(v.pickList(ctx, id, picks, len(picks), "")))
 	}
 	group("Artists", "found-artists", st.Artists)
 	group("Albums", "found-albums", st.Albums)
@@ -259,8 +294,8 @@ func viewFind(ctx context.Context, v *viewCall) (string, node) {
 		}
 		actions, leading, menu := v.pickActions()
 		kids = append(kids, text("Tracks", "style", "label"),
-			scene.With(scene.List("found-tracks", items...), "max_rows", len(items),
-				"actions", actions, "leading", leading, "menu", menu))
+			small(scene.With(scene.List("found-tracks", items...), "max_rows", len(items),
+				"actions", actions, "leading", leading, "menu", menu)))
 	}
 	if !found {
 		kids = append(kids, text("Nothing found for “"+st.Query+"”.", "tone", "muted"))
@@ -298,6 +333,9 @@ func viewArtist(ctx context.Context, v *viewCall) (string, node) {
 			text("Nothing says where music plays yet. Choose a room with “Choose where to play…” on the Your music tile, then come back.", "tone", "muted"))
 	}
 	where += " on " + at.text()
+	if v.compact() {
+		return name, artistCompact(name, uri, head, where)
+	}
 	return name, stack("v", 10,
 		head,
 		text(where+" and replaces the queue.", "style", "caption", "tone", "muted"),
