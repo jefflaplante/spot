@@ -115,3 +115,41 @@ func TestCompactForYouAndArtist(t *testing.T) {
 		}
 	}
 }
+
+// A cover with no picture is a small round play button, which keeps to
+// its cell, not a plain button as wide as its label.
+func TestSmallCoverWithoutPicture(t *testing.T) {
+	c := smallCover("pick-p-x", "A very long playlist name · Playlist", "", "Cover of it")
+	for k, want := range map[string]any{"size": "s", "style": "round", "icon": "play"} {
+		if c[k] != want {
+			t.Fatalf("%s = %v, want %v: %v", k, c[k], want, c)
+		}
+	}
+	if _, has := c["image"]; has {
+		t.Fatalf("an image with no address: %v", c)
+	}
+	c = smallCover("pick-p-y", "Named · Playlist", "https://i.example.com/c.jpg", "Cover of it")
+	if c["style"] != nil || c["icon"] != nil || c["size"] != "s" || c["image"] == nil {
+		t.Fatalf("the picture cover changed: %v", c)
+	}
+}
+
+// The group sheet leads each row with the room's name and follows it
+// with a button as wide as its words, not a tracker's square.
+func TestGroupSheetButtons(t *testing.T) {
+	w := newWorld(t)
+	setNow(t, at(15, 0))
+	ids := w.tracks(0, 1)
+	mustOK(t, call(t, "draft", "agent", true, map[string]any{"action": "new", "name": "Supper",
+		"tracks": []map[string]any{{"query": "spotify:track:" + ids[0]}}}))
+	mustOK(t, call(t, "play", "agent", true, map[string]any{"room": "Kitchen", "draft": "Supper"}))
+	group := viewCompact(t, "rooms_sheet", map[string]any{"mode": "group"})
+	if strings.Contains(group, `"square"`) {
+		t.Fatalf("the group sheet still draws squares: %s", group)
+	}
+	for _, want := range []string{`"label":"Take out"`, `"label":"Add"`} {
+		if !strings.Contains(group, want) {
+			t.Fatalf("group sheet has no %s: %s", want, group)
+		}
+	}
+}

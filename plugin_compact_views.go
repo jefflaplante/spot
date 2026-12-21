@@ -50,12 +50,15 @@ func links(gap int, children ...node) node {
 }
 
 // smallCover is a picture button with no label under it: the label is its
-// hover help. Without a picture it is a plain button with the label.
+// hover help. Without a picture it is a small round play button, a generic
+// cover that keeps to its cell: a plain button with the label would be as
+// wide as its words and push the grid apart.
 func smallCover(id, label, imageURL, alt string, kv ...any) node {
-	n := node{"type": "action", "action_id": id, "label": label}
+	n := node{"type": "action", "action_id": id, "label": label, "size": "s"}
 	if imageURL != "" {
 		n["image"] = node{"url": imageURL, "alt": alt}
-		n["size"] = "s"
+	} else {
+		n["icon"], n["style"] = "play", "round"
 	}
 	return scene.With(n, kv...)
 }

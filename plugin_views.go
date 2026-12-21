@@ -544,14 +544,16 @@ func viewRoomsSheet(ctx context.Context, v *viewCall) (string, node) {
 			if err != nil {
 				continue
 			}
+			// The name leads and the button follows at the width of its
+			// words: a square button is a tracker's day, too small for them.
 			in := g.has(r.UUID)
-			label := "Add " + name
+			label, tone := "Add", "muted"
 			if in {
-				label = "Take out " + name
+				label, tone = "Take out", "accent"
 			}
 			row := stack("h", 10,
-				button("room-"+scene.Slug(name), label, "rooms_set", node{"toggle": name, "from": g.Coordinator}, "style", "square", "on", in),
-				text(name, "grow", 1))
+				text(name, "grow", 1, "tone", tone),
+				button("room-"+scene.Slug(name), label, "rooms_set", node{"toggle": name, "from": g.Coordinator}))
 			row["align"] = "center"
 			kids = append(kids, row)
 		}
