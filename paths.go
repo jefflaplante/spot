@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/jefflaplante/aegis-plugin-sdk/protocol"
 )
 
 // Where spot keeps its files. There is one home, whoever starts spot (a
@@ -30,6 +32,9 @@ import (
 // gave spot (CONDUIT_PLUGIN_DATA) or in the working directory. The first
 // run that finds nothing at the new place copies them over; the old files
 // are left where they are.
+//
+// A household member's own spot (house.go) keeps all three in the private
+// directory of its instance and looks nowhere else.
 
 // File says where one of spot's files is and why it is there.
 type File struct {
@@ -80,10 +85,31 @@ func xdgDir(env string, fallback ...string) string {
 }
 
 // ConfigDir is the directory of the token and the config file.
-func ConfigDir() string { return filepath.Join(xdgDir("XDG_CONFIG_HOME", ".config"), "spot") }
+func ConfigDir() string {
+	if isMember() {
+		return memberDir()
+	}
+	return filepath.Join(xdgDir("XDG_CONFIG_HOME", ".config"), "spot")
+}
 
 // DataDir is the directory of spot.db.
-func DataDir() string { return filepath.Join(xdgDir("XDG_DATA_HOME", ".local", "share"), "spot") }
+func DataDir() string {
+	if isMember() {
+		return memberDir()
+	}
+	return filepath.Join(xdgDir("XDG_DATA_HOME", ".local", "share"), "spot")
+}
+
+// memberDir is where a household member's own spot keeps everything: the
+// private directory the gateway made for that member's instance, and
+// nowhere else. Without one it names a place that cannot exist, so that a
+// member's spot can never fall back on the owner's sign-in or history.
+func memberDir() string {
+	if d := os.Getenv(protocol.EnvDataDir); filepath.IsAbs(d) {
+		return d
+	}
+	return filepath.Join(os.DevNull, "spot")
+}
 
 // Paths resolves where the three files are, copying files of an older
 // version to the new place the first time nothing is there.
@@ -122,6 +148,15 @@ func oldPlaces() (token, config, db []string) {
 }
 
 func resolveFiles(say io.Writer, peek bool) Files {
+	if isMember() {
+		// No variable moves these and nothing is copied from anywhere.
+		dir := memberDir()
+		return Files{
+			Token:  File{Path: filepath.Join(dir, tokenFile), Source: "default"},
+			Config: File{Path: filepath.Join(dir, configFile), Source: "default"},
+			DB:     File{Path: filepath.Join(dir, dbFile), Source: "default"},
+		}
+	}
 	oldToken, oldConfig, oldDB := oldPlaces()
 	moved := loadMigrated()
 	changed := false

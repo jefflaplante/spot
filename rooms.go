@@ -252,7 +252,19 @@ func readGroupPlayback(ctx context.Context, g *Group) {
 	if mierr != nil {
 		mi = &mediaInfo{}
 	}
-	if g.Source, g.SourceName = sourceOf(pi.URI, mi, &d); g.Source != "" {
+	g.Source, g.SourceName = sourceOf(pi.URI, mi, &d)
+	if g.Source != "tv" && g.Source != "line-in" && g.State != "idle" || g.Source == "" && parseSonosTimeMS(pi.Position) > 0 {
+		// The speakers are the household's, the music is somebody's
+		// (house.go). What is not this person's goes no further.
+		if !mine(pi.URI, func() bool { return connectIs(ctx, g, d.Item.Title, g.State == "playing") }) {
+			g.Source, g.SourceName = sourceOther, otherName
+			if g.State == "idle" {
+				g.State = "paused"
+			}
+			return
+		}
+	}
+	if g.Source != "" {
 		// The television, a line-in or a station: there is no track to
 		// show, like or queue after.
 		return

@@ -404,6 +404,9 @@ func CurrentTrackFor(ctx context.Context, room string) (*CurrentTrack, error) {
 		if err != nil {
 			return nil, err
 		}
+		if !mine(pi.URI, func() bool { return false }) {
+			return nil, fmt.Errorf("%s is playing someone else's music", z.Name)
+		}
 		return &CurrentTrack{Zone: z.Name, IP: z.CoordinatorIP, URI: pi.URI, MetadataXML: pi.Metadata}, nil
 	}
 	return nil, fmt.Errorf("no Sonos zone matching %q", room)
@@ -543,6 +546,10 @@ func NowPlaying(ctx context.Context, room string) (*Playback, error) {
 			p.Album = d.Item.Album
 			p.AlbumArtURI = d.Item.AlbumArtURI
 		}
+	}
+	if p.URI != "" && !mine(p.URI, func() bool { return connectIs(ctx, groupNamed(name), p.Title, state == "PLAYING") }) {
+		// Not this person's music (house.go): nothing of it is kept.
+		return &Playback{Zone: name, State: state, Title: otherName}, nil
 	}
 
 	// Resolve the Spotify track ID once — it drives both metadata
@@ -885,7 +892,7 @@ func ShowQueue(ctx context.Context, room string) (*QueueListing, error) {
 		if pi, err := getPositionInfo(ctx, ip); err == nil {
 			pos = pi.Track
 			// Best-effort observe event — only if the zone is playing.
-			if state, err := getTransportInfo(ctx, ip); err == nil {
+			if state, err := getTransportInfo(ctx, ip); err == nil && mine(pi.URI, func() bool { return false }) {
 				writeObserveEvent(ctx, &Playback{
 					Zone:     name,
 					State:    state,
@@ -1060,6 +1067,7 @@ func browseQueue(ctx context.Context, ip string) ([]QueueTrack, error) {
 			URI:    item.Res,
 		}
 	}
+	maskQueue(tracks)
 	return tracks, nil
 }
 
@@ -1364,14 +1372,13 @@ func lookupSpotifyService(ctx context.Context, ip string) (*spotifyOnSonos, erro
 		if !strings.EqualFold(s.Name, "Spotify") {
 			continue
 		}
-		cfg := &spotifyOnSonos{sid: s.ID, sn: 1}
+		sn, err := speakerNumber()
+		if err != nil {
+			return nil, err
+		}
+		cfg := &spotifyOnSonos{sid: s.ID, sn: sn}
 		if i < len(types) {
 			cfg.typ = types[i]
-		}
-		if v := os.Getenv("SONOS_SN"); v != "" {
-			if n, err := strconv.Atoi(v); err == nil {
-				cfg.sn = n
-			}
 		}
 		return cfg, nil
 	}

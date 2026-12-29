@@ -394,6 +394,7 @@ func main() {
 	root.PersistentFlags().BoolVar(&jsonOutput, "json", false, "emit machine-readable JSON instead of human-readable output")
 
 	root.AddCommand(authCmd())
+	root.AddCommand(accountsCmd())
 
 	root.AddCommand(&cobra.Command{
 		Use:   "paths",

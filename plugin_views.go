@@ -57,7 +57,11 @@ func (s *server) views() []plugin.View {
 // view gives a view its draw: from the state cache, the config and the
 // sheet's arguments as they came (a sheet reads them leniently, and draws
 // a note when what they name is gone).
+//
+// Every one of them shows what somebody listens to, so none is ever shared
+// with the household: a member has a spot, and tiles, of their own.
 func (s *server) view(v plugin.View, draw drawFunc) plugin.View {
+	v.Personal = true
 	v.Draw = func(pv *plugin.ViewCall) (any, error) {
 		vc := &viewCall{ViewCall: pv}
 		if len(pv.Args) > 0 {
@@ -69,6 +73,7 @@ func (s *server) view(v plugin.View, draw drawFunc) plugin.View {
 		if title != "" {
 			pv.Title = title
 		}
+		vc.askFirst(s.ctx, root)
 		return root, nil
 	}
 	return v
@@ -196,6 +201,9 @@ func viewNow(ctx context.Context, v *viewCall) (string, node) {
 	st := v.state
 	g, d := st.focus()
 	if g == nil && d == nil {
+		if note := signInNote(); note != "" {
+			return "", text(note, "tone", "muted")
+		}
 		return "", stack("v", 8,
 			text("Nothing is playing.", "tone", "muted"),
 			text("Tap a cover in Your music, search in Find music, or ask for something.", "style", "caption", "tone", "muted"),

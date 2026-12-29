@@ -93,6 +93,9 @@ func MoveMusic(ctx context.Context, to []string, from string) (*MoveResult, erro
 	if strings.TrimSpace(from) != "" {
 		if r, err := h.FindRoom(from); err == nil {
 			srcGroup = h.GroupOf(r.UUID)
+			if srcGroup.Source == sourceOther {
+				return nil, fmt.Errorf("%s is playing someone else's music, which is theirs to move", srcGroup.Coordinator)
+			}
 		} else if d, derr := h.FindConnect(from); derr == nil {
 			srcDevice = d
 		} else {
@@ -148,7 +151,7 @@ func pickMoveSource(h *Household, targets []Room, device *ConnectDevice) (*Group
 		return true
 	}
 	for i := range h.Groups {
-		if g := &h.Groups[i]; g.State == "playing" && !isTarget(g) {
+		if g := &h.Groups[i]; g.State == "playing" && g.Source != sourceOther && !isTarget(g) {
 			return g, nil
 		}
 	}

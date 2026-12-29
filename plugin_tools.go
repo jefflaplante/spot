@@ -45,6 +45,10 @@ func (s *server) tools() []plugin.Tool {
 	uriProp := "A spotify:playlist:, spotify:album:, spotify:artist: or spotify:track: address."
 	none := jsonschema.None()
 	const read, write = false, true
+	overProp := jsonschema.Boolean("Take the rooms over from someone else's music. Only after the person was told and said yes.")
+	signIn := s.tool(signInTool, write, "Sign in to Spotify from the person's own chat, with "+signInCommand+".",
+		jsonschema.Object(map[string]any{"text": jsonschema.String("Empty to begin, the address of the last page to finish, or speakers and a room.")}), toolSignIn)
+	signIn.Origins = plugin.CLIOnly
 	tick := s.tool("tick", write, "Read the rooms and bring the tiles up to date. Called by the gateway's timer.", none, toolTick)
 	// The timer's own round, and the command line to try it.
 	tick.Origins = plugin.TimerOnly
@@ -84,20 +88,21 @@ func (s *server) tools() []plugin.Tool {
 				"uri":     jsonschema.String(uriProp),
 				"tracks":  jsonschema.Strings("Track ids or spotify:track: URIs, in order."),
 				"name":    jsonschema.String("What to call a list of tracks."),
-				"replace": propBool()}), toolPlay),
+				"replace": propBool(), "take_over": overProp}), toolPlay),
 		s.tool("target", write, "Where music starts when a play names no room. With no arguments it says where. room or device picks it, as the owner does on the Music page. default true also writes that room into spot's config as the default room; only the owner may do that.",
 			jsonschema.Object(map[string]any{"room": propString(), "device": jsonschema.String("A Spotify Connect device in reach."), "default": propBool()}), toolTarget),
 		s.tool("transport", write, "pause, resume, stop, next or previous, in a room's group or on a Spotify device. resume starts music, so it is limited like play.",
-			jsonschema.Object(map[string]any{"action": propString("enum", []string{"pause", "resume", "stop", "next", "previous"}), "room": roomProp, "device": deviceProp}, "action"), toolTransport),
+			jsonschema.Object(map[string]any{"action": propString("enum", []string{"pause", "resume", "stop", "next", "previous"}), "room": roomProp, "device": deviceProp, "take_over": overProp}, "action"), toolTransport),
 		s.tool("volume", write, "Set the volume (level 0 to 100, or change by a step) of a room, of a room's whole group (group true) or of a Spotify device, or mute and unmute. The agent's level is capped.",
 			jsonschema.Object(map[string]any{"room": roomProp, "group": propBool(), "device": propString(), "level": propNumber(),
 				"change": jsonschema.Number("Steps up (positive) or down (negative) from the current level."), "mute": propBool()}), toolVolume),
 		s.tool("rooms_set", write, "Choose the rooms the music plays in: play_in lists exactly the rooms that should play. Adding a room starts music there, so it is limited like play.",
 			jsonschema.Object(map[string]any{"play_in": propNames("Room names: a list, or one string with commas."),
-				"from":   jsonschema.String("A room of the group to change, when more than one group plays."),
-				"toggle": jsonschema.String("Add this room to the music, or take it out.")}), toolRoomsSet),
+				"from":      jsonschema.String("A room of the group to change, when more than one group plays."),
+				"toggle":    jsonschema.String("Add this room to the music, or take it out."),
+				"take_over": overProp}), toolRoomsSet),
 		s.tool("rooms_move", write, "Move the music: to other rooms, or between the rooms and a Spotify device (a phone, a computer), keeping the track, the place in it and the queue. Limited like play.",
-			jsonschema.Object(map[string]any{"to": propNames("Room names (a list or one string with commas) or one device name."), "from": propString()}, "to"), toolRoomsMove),
+			jsonschema.Object(map[string]any{"to": propNames("Room names (a list or one string with commas) or one device name."), "from": propString(), "take_over": overProp}, "to"), toolRoomsMove),
 		s.tool("queue", write, "The queue of a room's group: show it, add to it (tracks, words to search for, or uri: a whole playlist or album, an artist's top tracks or a track; at its end, or with next true right after the track playing), or by position remove one, play one next, or jump to one.",
 			jsonschema.Object(map[string]any{"action": propString("enum", []string{"show", "add", "remove", "play_next", "jump"}), "room": startProp, "query": propString(),
 				"tracks":   map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
@@ -124,6 +129,7 @@ func (s *server) tools() []plugin.Tool {
 			jsonschema.Object(map[string]any{"action": propString("enum", []string{"create", "add", "remove", "add_current", "delete"}),
 				"playlist": propString(), "name": propString(), "description": propString(), "query": propString(), "confirm": propString(), "room": roomProp}, "action"), toolPlaylist),
 		tick,
+		signIn,
 	}
 }
 
@@ -186,7 +192,9 @@ func toolNow(ctx context.Context, c *pluginCall) (string, any, error) {
 	for i := range h.Groups {
 		g := &h.Groups[i]
 		fmt.Fprintf(&b, "- **%s**: %s", strings.Join(g.RoomNames(), " + "), g.State)
-		if g.Source != "" {
+		if g.Source == sourceOther {
+			b.WriteString(", someone else's music (ask before taking this over)")
+		} else if g.Source != "" {
 			fmt.Fprintf(&b, ", on %s (not a track: nothing to like or queue)", g.SourceName)
 		} else if g.Track != nil && g.State != "idle" {
 			fmt.Fprintf(&b, ", %s", trackText(g.Track))
@@ -543,6 +551,7 @@ type playArgs struct {
 	Tracks   []string `json:"tracks"`
 	Name     string   `json:"name"`
 	Replace  bool     `json:"replace"`
+	TakeOver bool     `json:"take_over"`
 }
 
 // one checks that a play names exactly one thing and turns a spotify:
@@ -604,7 +613,10 @@ func toolPlay(ctx context.Context, c *pluginCall) (string, any, error) {
 	if err := c.guard.Start(ctx, rooms, "play"); err != nil {
 		return "", nil, err
 	}
-	if err := c.guard.Takeover(ctx, g, a.Replace); err != nil {
+	if err := takeOver(g, a.TakeOver); err != nil {
+		return "", nil, err
+	}
+	if err := c.guard.Takeover(ctx, g, a.Replace || g.taken()); err != nil {
 		return "", nil, err
 	}
 	note := cappedNote(c.capRooms(ctx, rooms), c.guard.Limits.MaxVolume)
@@ -766,6 +778,7 @@ func toolTransport(ctx context.Context, c *pluginCall) (string, any, error) {
 		Action string `json:"action"`
 		Room   string `json:"room"`
 		Device string `json:"device"`
+		Over   bool   `json:"take_over"`
 	}
 	if err := c.decode(&a); err != nil {
 		return "", nil, err
@@ -801,6 +814,18 @@ func toolTransport(ctx context.Context, c *pluginCall) (string, any, error) {
 		return "", nil, err
 	}
 	note := ""
+	if a.Action != "pause" {
+		g, err := c.groupOf(ctx, room)
+		if err != nil {
+			return "", nil, err
+		}
+		if err := takeOver(g, a.Over); err != nil {
+			return "", nil, err
+		}
+		if g.Source == sourceOther && !a.Over {
+			return "", nil, &Refusal{Reason: "What is paused in " + strings.Join(g.RoomNames(), ", ") + " is someone else's music. Play something there instead."}
+		}
+	}
 	if a.Action == "resume" {
 		g, err := c.groupOf(ctx, room)
 		if err != nil {
@@ -943,6 +968,7 @@ func toolRoomsSet(ctx context.Context, c *pluginCall) (string, any, error) {
 		PlayIn flexList `json:"play_in"`
 		From   string   `json:"from"`
 		Toggle string   `json:"toggle"`
+		Over   bool     `json:"take_over"`
 	}
 	if err := c.decode(&a); err != nil {
 		return "", nil, err
@@ -958,6 +984,9 @@ func toolRoomsSet(ctx context.Context, c *pluginCall) (string, any, error) {
 		}
 	} else {
 		source, _ = pickFocus(h)
+	}
+	if err := takeOver(source, a.Over); err != nil {
+		return "", nil, err
 	}
 	if a.Toggle != "" {
 		if len(a.PlayIn) > 0 {
@@ -994,6 +1023,9 @@ func toolRoomsSet(ctx context.Context, c *pluginCall) (string, any, error) {
 		}
 		if source == nil || !source.has(r.UUID) {
 			added = append(added, r.Name)
+			if err := takeOver(h.GroupOf(r.UUID), a.Over); err != nil {
+				return "", nil, err
+			}
 		}
 	}
 	note := ""
@@ -1015,6 +1047,7 @@ func toolRoomsMove(ctx context.Context, c *pluginCall) (string, any, error) {
 	var a struct {
 		To   flexList `json:"to"`
 		From string   `json:"from"`
+		Over bool     `json:"take_over"`
 	}
 	if err := c.decode(&a); err != nil {
 		return "", nil, err
@@ -1033,6 +1066,9 @@ func toolRoomsMove(ctx context.Context, c *pluginCall) (string, any, error) {
 	for _, name := range a.To {
 		if r, err := h.FindRoom(name); err == nil {
 			rooms = append(rooms, r.Name)
+			if err := takeOver(h.GroupOf(r.UUID), a.Over); err != nil {
+				return "", nil, err
+			}
 		}
 	}
 	if len(rooms) > 0 {
@@ -1078,6 +1114,11 @@ func toolQueue(ctx context.Context, c *pluginCall) (string, any, error) {
 		return "", nil, fmt.Errorf("the queue on %s is Spotify's to change; name a room", where.Device)
 	}
 	room := where.Room
+	if g, err := c.groupOf(ctx, room); err != nil {
+		return "", nil, err
+	} else if err := othersQueue(g); err != nil {
+		return "", nil, err
+	}
 	switch a.Action {
 	case "show":
 		q, err := LoadQueue(ctx, room)
@@ -1185,6 +1226,9 @@ func (c *pluginCall) currentTrack(ctx context.Context, room string) (string, *Tr
 	g, err := c.groupOf(ctx, room)
 	if err != nil {
 		return "", nil, err
+	}
+	if g.Source == sourceOther {
+		return "", nil, fmt.Errorf("what plays in %s is someone else's music", room)
 	}
 	if g.Source != "" {
 		return "", nil, fmt.Errorf("%s is on %s, which is not a track", room, g.SourceName)
