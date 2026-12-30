@@ -142,16 +142,14 @@ func cappedNote(rooms []string, max int) string {
 
 const pluginGuide = `Music in the house: Spotify played in the Sonos rooms.
 
-- spot_paths says where spot keeps its token, config and database and what chose each place; it is for the owner's checks and shows no secret.
 - Look first: spot_now and spot_rooms say what plays where. Rooms are named as spot_rooms lists them.
-- You never start music on your own. spot_play, resuming, adding a room and moving music are refused outside a conversation with the owner, and during quiet hours. Offer, and act on a yes.
+- You never start music on your own. Offer, and act on a yes.
 - Something already playing is not replaced unless the owner agreed: then pass replace true.
-- Volume you set is capped; a cap or a refusal is reported in the result. Say so plainly, do not retry louder.
-- Build playlists as drafts (spot_draft: new, add with a reason per track, drop, edit, show). A draft is local until action save writes it to Spotify. Saving and editing are yours to do.
-- Deleting a playlist always needs the owner's yes: ask, then call spot_playlist with action delete and confirm set to the playlist's exact name.
+- A volume cap or a refusal is reported in the result. Say so plainly, do not retry louder.
+- Build playlists as drafts (spot_draft), with a reason per track. Saving and editing them are yours to do.
 - Tracks are named by words to search for or by spotify:track:<id>; pass ids back as you got them.
 - spot_mix, spot_daily, spot_fresh, spot_deeper and spot_rabbithole only suggest. To play a suggestion, pass its track ids to spot_play.
-- A phone or computer appears in spot_rooms only while its Spotify app was active recently. spot_rooms_move moves the music to or from one.`
+- A phone or computer appears in spot_rooms only while its Spotify app was active recently.`
 
 // server is the plugin as one run serves it: the run's context, and the
 // plugin, for drawing the tiles before and after a call.
