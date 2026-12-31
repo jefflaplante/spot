@@ -320,6 +320,13 @@ Or stop this and run: spot auth --paste
 func readToken() (*oauth2.Token, error) {
 	path := tokenPath()
 	raw, err := os.ReadFile(path)
+	if err != nil && isMember() {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, errNotSignedIn()
+		}
+		fmt.Fprintln(os.Stderr, "spot: read the token:", err)
+		return nil, errors.New("the Spotify sign-in cannot be read: sign in again with " + signInCommand)
+	}
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, fmt.Errorf("spot is not signed in to Spotify: there is no token at %s (run spot auth)", path)
@@ -328,6 +335,9 @@ func readToken() (*oauth2.Token, error) {
 	}
 	var tok oauth2.Token
 	if err := json.Unmarshal(raw, &tok); err != nil {
+		if isMember() {
+			return nil, errors.New("the Spotify sign-in cannot be read: sign in again with " + signInCommand)
+		}
 		return nil, fmt.Errorf("the token %s cannot be read: %w (run spot auth)", path, err)
 	}
 	return &tok, nil
@@ -447,6 +457,9 @@ func shortReason(err error) string {
 	}
 	s := strings.Join(strings.Fields(err.Error()), " ")
 	if strings.Contains(s, "not signed in to Spotify") {
+		if isMember() {
+			return s
+		}
 		return "spot is not signed in to Spotify (run spot auth on the machine it runs on)"
 	}
 	const max = 140

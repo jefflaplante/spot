@@ -279,8 +279,8 @@ func deviceIsGroup(device string, g *Group) bool {
 	if name == "" {
 		return false
 	}
-	for _, r := range g.Rooms {
-		if name == strings.ToLower(r.Name) {
+	for i := range g.Rooms { // by index: another reader may be filling in volumes
+		if name == strings.ToLower(g.Rooms[i].Name) {
 			return true
 		}
 	}

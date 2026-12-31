@@ -727,6 +727,7 @@ Credentials and overrides are environment variables.
 | `SPOT_DB_PATH`         | no       | `~/.local/share/spot/spot.db`        | History, drafts and the plugin's state. Mode `0600`. See [Privacy](#privacy). |
 | `SONOS_HOST`           | no       |                                      | A Sonos speaker to ask first for the household (one that stays on). If it does not answer within 1.5 s, spot tries the speaker that answered last, then an SSDP search. |
 | `SONOS_SN`             | no       | `1`                                  | Spotify "service number" in Sonos. Try `2` or `3` if playback fails on the Sonos path. |
+| `SPOT_HOUSE_DIR`       | no       |                                      | An absolute directory shared by the spots of a household. See [For the rest of the household](#for-the-rest-of-the-household). |
 
 ### Where spot keeps its files
 
@@ -1192,6 +1193,75 @@ drafts are in `spot.db`).
 
 `agent_name` in the config file is what the tiles call the agent
 ("Loudest Jules may set"); without it they say "the agent".
+
+## For the rest of the household
+
+A Conduit gateway can give each member of the household a spot of their
+own (`"members": "own"`): their own Spotify sign-in, settings, history,
+drafts and lists, in a private directory of their own, and their own
+tiles. The speakers are the household's.
+
+```json
+{
+  "name": "spot",
+  "path": "~/.local/bin/spot",
+  "env": {"SPOTIFY_ID": "${SPOTIFY_ID}", "SPOTIFY_SECRET": "${SPOTIFY_SECRET}",
+          "SPOT_HOUSE_DIR": "/srv/conduit/spot-house"},
+  "tiles": ["now_compact", "now", "music", "find", "rooms", "next", "foryou", "recent"],
+  "tick": {"tool": "tick", "every_seconds": 120},
+  "members": "own",
+  "member_consent": true,
+  "member_env": {"SPOTIFY_ID": "${SPOTIFY_ID}", "SPOTIFY_SECRET": "${SPOTIFY_SECRET}",
+                 "SPOT_HOUSE_DIR": "/srv/conduit/spot-house"}
+}
+```
+
+Set `SONOS_HOST` in `member_env` too if you set it in `env`. Your own
+files and sign-in stay where they are.
+
+What each person does, in their own chat:
+
+1. `/plugins signin spot`, open the link, sign in to their own Spotify
+   account, and send back the address of the last page.
+2. To play in the rooms: add their Spotify account in the Sonos app
+   (Services), then `/plugins signin spot speakers`. spot names a song;
+   they play it from the Sonos app with their own account and send
+   `/plugins signin spot speakers <room>`.
+
+**Five people at most.** A Spotify app in development mode lets in its
+owner's account and the ones listed under User Management in the Spotify
+dashboard, five users in all, and its owner needs Premium. Add each
+person's Spotify account there first; one who is not listed can agree on
+Spotify's page and is still refused.
+
+**Whose music is it?** The speakers number the Spotify accounts linked in
+the Sonos app, and a track carries the number of the account that plays
+it. Step 2 finds out a person's number. `SPOT_HOUSE_DIR` holds one file
+with who has which number, and never a track, a title or a time.
+
+- Music somebody else plays is shown as "Someone else's music": no title,
+  no cover, no queue, and no word of whose. It goes into no history and
+  no list. That holds for you as well as for the others.
+- Taking over a room that plays somebody else's music asks first: a
+  button asks, and the agent has to ask and be told yes. That covers
+  playing, skipping, moving music there and adding the room to a group.
+  Pausing and the volume are free to all, as on the speaker itself.
+- What a person plays in a room counts in their own Spotify account and
+  not in yours. Until step 2 is done they can play on their own phone or
+  computer only.
+- Your own spot must have `SPOT_HOUSE_DIR` too. Until it has written your
+  number there, no member can play in a room.
+
+`spot accounts` (with `SPOT_HOUSE_DIR` set) lists the numbers, and `spot
+accounts forget <member>` removes one, for somebody who left or who
+linked the wrong account.
+
+What it cannot do: somebody who has not done step 2 but plays from the
+Sonos app is unknown, so you see their music as you always did, and the
+other members see "Someone else's music". A room picked in the Spotify
+app names no account; it is shown to the person whose Spotify says it is
+playing there. The Sonos app itself shows everybody everything, and
+spot's own commands in a shell on the server do not ask.
 
 ## Tests and the fake household
 

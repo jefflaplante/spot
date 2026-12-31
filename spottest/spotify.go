@@ -2,6 +2,8 @@ package spottest
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"hash/fnv"
@@ -63,6 +65,7 @@ type Spotify struct {
 	// that work ("fake-refresh" always does).
 	DenyAuthorize bool
 	codes         map[string]string
+	challenges    map[string]string // PKCE, by code
 	refresh       map[string]bool
 	authSeq       int
 
@@ -633,6 +636,10 @@ func (s *Spotify) serveAuthorize(w http.ResponseWriter, r *http.Request) {
 			s.codes = map[string]string{}
 		}
 		s.codes[code] = q.Get("redirect_uri")
+		if s.challenges == nil {
+			s.challenges = map[string]string{}
+		}
+		s.challenges[code] = q.Get("code_challenge")
 		answer.Set("code", code)
 	}
 	s.mu.Unlock()
@@ -661,6 +668,13 @@ func (s *Spotify) serveToken(w http.ResponseWriter, r *http.Request) {
 		if made != r.PostForm.Get("redirect_uri") {
 			refuse("Invalid redirect URI")
 			return
+		}
+		if want := s.challenges[code]; want != "" {
+			sum := sha256.Sum256([]byte(r.PostForm.Get("code_verifier")))
+			if base64.RawURLEncoding.EncodeToString(sum[:]) != want {
+				refuse("code_verifier was incorrect")
+				return
+			}
 		}
 		delete(s.codes, code)
 		s.authSeq++

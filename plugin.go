@@ -29,7 +29,7 @@ import (
 // the timer keep fresh.
 
 // pluginVersion is reported in the manifest.
-const pluginVersion = "0.8.0"
+const pluginVersion = "0.9.0"
 
 // pluginNow is the clock, replaced in tests.
 var pluginNow = time.Now
@@ -144,6 +144,7 @@ const pluginGuide = `Music in the house: Spotify played in the Sonos rooms.
 
 - Look first: spot_now and spot_rooms say what plays where. Rooms are named as spot_rooms lists them.
 - You never start music on your own. Offer, and act on a yes.
+- The speakers are the whole household's. "Someone else's music" is not yours to know or guess. Ask before taking a room over, and only on a yes call again with take_over true. Pausing and volume need no asking.
 - Something already playing is not replaced unless the owner agreed: then pass replace true.
 - A volume cap or a refusal is reported in the result. Say so plainly, do not retry louder.
 - Build playlists as drafts (spot_draft), with a reason per track. Saving and editing them are yours to do.
@@ -170,10 +171,12 @@ func NewPlugin(ctx context.Context) *plugin.Plugin {
 		Tools:       s.tools(),
 		Views:       s.views(),
 		Refused:     refused,
+		SignIn:      signInTool,
 		// The report resolves, copies and creates nothing, so the SDK
 		// answers `paths` before anything that would.
 		Paths: func() *pathsreport.Report { return PathsReport(pluginVersion) },
 	}
+	personalize(s.p)
 	return s.p
 }
 
@@ -243,6 +246,7 @@ func (s *server) tool(name string, write bool, desc string, input map[string]any
 // half way may have changed something.
 func (s *server) call(pc *plugin.Call, tool string, write bool, run toolFunc) (*plugin.Result, error) {
 	ctx := s.ctx
+	noteOwner()
 	interactive := pc.Context.Interactive != nil && *pc.Context.Interactive
 	caller := Caller{Origin: pc.Origin(), Interactive: interactive, Now: pluginNow()}
 	c := &pluginCall{call: pc, caller: caller, guard: NewGuard(caller, tool)}
@@ -259,7 +263,7 @@ func (s *server) call(pc *plugin.Call, tool string, write bool, run toolFunc) (*
 		if !ok {
 			return nil, err
 		}
-		res.Error = reason
+		res.Error = forPerson(reason)
 	}
 	if write {
 		// Read the rooms again whatever happened: a call that failed

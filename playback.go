@@ -150,6 +150,15 @@ func playContainer(ctx context.Context, t *playTarget, kind, id, title string) (
 	return n, nil
 }
 
+// playWhole is playContainer for the owner. A member's list has to carry
+// their own account, which only single tracks do.
+func playWhole(ctx context.Context, t *playTarget, kind, id, title string) (int, error) {
+	if isMember() {
+		return 0, errors.New("a member's list is queued track by track")
+	}
+	return playContainer(ctx, t, kind, id, title)
+}
+
 // resolvePlaylist finds one of the user's playlists: by spotify:playlist:
 // URI, else by its exact name in any case, else by the one name that
 // contains ref.
@@ -215,7 +224,9 @@ func PlayPlaylist(ctx context.Context, room, ref string) (*PlayResult, error) {
 		return nil, err
 	}
 	uri, image := "spotify:playlist:"+string(pl.ID), pickCover(pl.Images)
-	if n, err := playContainer(ctx, t, "playlist", string(pl.ID), pl.Name); err == nil {
+	// A list handed over whole names no account, so the speaker would play
+	// it with the household's first one: a member's goes track by track.
+	if n, err := playWhole(ctx, t, "playlist", string(pl.ID), pl.Name); err == nil {
 		return started(ctx, t, nil, &PlayResult{Kind: "playlist", Name: pl.Name, Tracks: n, Via: "container", URI: uri, Image: image}, "playlist"), nil
 	}
 	tracks, err := playlistTracks(ctx, pl.ID)
@@ -241,7 +252,7 @@ func PlayAlbum(ctx context.Context, room, ref string) (*PlayResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	if n, err := playContainer(ctx, t, "album", string(id), full.Name); err == nil {
+	if n, err := playWhole(ctx, t, "album", string(id), full.Name); err == nil {
 		res.Tracks, res.Via = n, "container"
 		return started(ctx, t, nil, res, "album"), nil
 	}
@@ -470,10 +481,12 @@ func QueueContainer(ctx context.Context, room, kind, id, title string, tracks fu
 		`<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" xmlns:r="urn:schemas-rinconnetworks-com:metadata-1-0/" xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/"><item id="%s%s" parentID="-1" restricted="true"><dc:title>%s</dc:title><upnp:class>%s</upnp:class><desc id="cdudn" nameSpace="urn:schemas-rinconnetworks-com:metadata-1-0/">SA_RINCON%d_X_#Svc%d-0-Token</desc></item></DIDL-Lite>`,
 		key, encoded, escapeXML(title), class, t.cfg.typ, t.cfg.typ)
 	added := 0
-	if raw, err := upnp(ctx, host, svcAVTransport, "AddURIToQueue",
-		"EnqueuedURI", "x-rincon-cpcontainer:"+prefix+encoded, "EnqueuedURIMetaData", meta,
-		"DesiredFirstTrackNumberEnqueued", "0", "EnqueueAsNext", asNext); err == nil {
-		added, _ = strconv.Atoi(strings.TrimSpace(soapField(raw, "NumTracksAdded")))
+	if !isMember() { // see playWhole
+		if raw, err := upnp(ctx, host, svcAVTransport, "AddURIToQueue",
+			"EnqueuedURI", "x-rincon-cpcontainer:"+prefix+encoded, "EnqueuedURIMetaData", meta,
+			"DesiredFirstTrackNumberEnqueued", "0", "EnqueueAsNext", asNext); err == nil {
+			added, _ = strconv.Atoi(strings.TrimSpace(soapField(raw, "NumTracksAdded")))
+		}
 	}
 	if added == 0 {
 		// The speaker would not take it as one item: add its tracks.

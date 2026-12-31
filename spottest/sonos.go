@@ -147,13 +147,17 @@ func (h *Sonos) byUUID(uuid string) *speaker {
 // ---- what a test sets up and reads back ---------------------------------
 
 // Start queues the tracks on a room's group and plays from the first.
-func (h *Sonos) Start(room string, trackIDs ...string) {
+func (h *Sonos) Start(room string, trackIDs ...string) { h.StartAs(1, room, trackIDs...) }
+
+// StartAs is Start with another of the Spotify accounts linked in the
+// Sonos app: number is what the speaker calls it (sn).
+func (h *Sonos) StartAs(number int, room string, trackIDs ...string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	c := h.find(room).coord
 	c.queue = nil
 	for _, id := range trackIDs {
-		c.queue = append(c.queue, queueItem{uri: "x-sonos-spotify:spotify%3atrack%3a" + id + "?sid=12&flags=8232&sn=1"})
+		c.queue = append(c.queue, queueItem{uri: fmt.Sprintf("x-sonos-spotify:spotify%%3atrack%%3a%s?sid=12&flags=8232&sn=%d", id, number)})
 	}
 	c.uri = "x-rincon-queue:" + c.uuid + "#0"
 	c.single = nil
@@ -971,4 +975,20 @@ func containerKey(uri string) string {
 		u = u[i:]
 	}
 	return u
+}
+
+// Accounts are the account numbers (sn) of a room's queue, in order.
+func (h *Sonos) Accounts(room string) []int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	c := h.find(room).coord
+	out := []int{}
+	for _, it := range c.queue {
+		n := 0
+		if _, sn, ok := strings.Cut(it.uri, "sn="); ok {
+			n, _ = strconv.Atoi(sn)
+		}
+		out = append(out, n)
+	}
+	return out
 }

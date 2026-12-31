@@ -110,7 +110,7 @@ func pickSource(h *Household, from string, targets []Room) (*Group, error) {
 	}
 	var playing []*Group
 	for i := range h.Groups {
-		if h.Groups[i].State == "playing" {
+		if h.Groups[i].State == "playing" && h.Groups[i].Source != sourceOther {
 			playing = append(playing, &h.Groups[i])
 		}
 	}
